@@ -398,7 +398,7 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
             [this] { setEnabled(unlock::Manager::instance().unlocked() || cpuLease_); });
     syncLock(unlock::Manager::instance().unlocked());
     const Form form = buildForm();
-    if (theme::experimentalEnabled()) arrangeExperimental(form);
+    arrangeExperimental(form);
     loadSettings();
     connectFields();
     updateEstimate();

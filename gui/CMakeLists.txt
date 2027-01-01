@@ -63,7 +63,7 @@ set(CENTURION_GUI_SOURCES
     src/deviceinfodialog.cpp src/deviceinfodialog.h
     src/fwattrtab.cpp    src/fwattrtab.h src/limitrow.h
     src/ryzentab.cpp     src/ryzentab.h src/ryzentopology.cpp src/ryzentopology.h src/cppcranks.h src/cpuinventoryview.h src/ryzenadvanced.cpp src/ryzenadvanced.h
-    src/smutelemetrytab.cpp src/smutelemetrytab.h src/telemetryreadout.h src/glyphs.h
+    src/smutelemetrytab.cpp src/smutelemetrytab.h src/glyphs.h
     src/smulayout.cpp src/smulayout.h
     src/livetiles.cpp src/livetiles.h
     src/quickpanel.cpp src/quickpanel.h
@@ -149,7 +149,7 @@ set(CENTURION_GUI_SOURCES
     src/batteryadvice.cpp src/batteryadvice.h
     src/charts.cpp       src/charts.h src/chartaxis.h
     src/dgpupage.cpp     src/dgpupage.h
-    src/netpage.cpp      src/netpage.h src/netparts.h src/trafficchartdialog.cpp src/trafficchartdialog.h src/wifitab.cpp src/wifitab.h src/wifichanneldialog.cpp src/wifichanneldialog.h
+    src/netpage.cpp      src/netpage.h src/netparts.h src/trafficchartdialog.cpp src/trafficchartdialog.h src/wifitab.cpp src/wifitab.h
     src/wifiscan.cpp src/wifiscan.h src/blacklistmodel.h
     src/wifichannelview.cpp src/wifichannelview.h src/wifichannels.h
     src/blocklog.cpp     src/blocklog.h
@@ -243,7 +243,7 @@ qt_add_resources(centurion whatsnew
     BASE data/whatsnew
     FILES data/whatsnew/whatsnew-en.html data/whatsnew/whatsnew-tr.html)
 # App icon: centurion.svg (window, header mark) is also installed to hicolor. The tray has its own simpler drawing,
-# and Classic keeps its helmet.
+# and the plain drawing keeps its helmet.
 qt_add_resources(centurion appicon
     PREFIX /
     BASE data
@@ -478,23 +478,14 @@ if(CENTURION_BUILD_TESTS)
     # Fan guard, Auto recovery and device state on Home, against a fake helper, sysfs and clock.
     foreach(scenario sensors recovery fans fullspeed mux profile toggles limiter streams window hiddenlimits draft chargelimit unknownturbo panel misc watch)
         add_test(NAME homeguard-${scenario} COMMAND centurion-hometab-test --guard ${scenario})
-        set_tests_properties(homeguard-${scenario} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=experimental")
+        set_tests_properties(homeguard-${scenario} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()
-    # The Firmware page in both looks, against a fake sysfs tree and a fake EC. The base folder is read at start-up.
+    # The Firmware page, against a fake sysfs tree and a fake EC. The base folder is read at start-up.
     set_source_files_properties(tests/fwattrtab_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
-    foreach(ui experimental classic)
-        foreach(scenario limits oc)
-            add_test(NAME firmware-${scenario}-${ui} COMMAND centurion-hometab-test --firmware ${scenario})
-            set_tests_properties(firmware-${scenario}-${ui} PROPERTIES TIMEOUT 60
-                ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=${ui};CENTURION_FWATTR_BASE=${CMAKE_CURRENT_BINARY_DIR}/firmware-${scenario}-${ui}")
-        endforeach()
-    endforeach()
-    set_property(TEST scenes-options APPEND PROPERTY ENVIRONMENT "CENTURION_UI=classic")
-    # Both looks of the scene windows, whatever the user's own setting.
-    foreach(window ruleswindow optionswindow)
-        set_property(TEST scenes-${window} APPEND PROPERTY ENVIRONMENT "CENTURION_UI=experimental")
-        add_test(NAME scenes-${window}-classic COMMAND centurion-hometab-test --scenes ${window})
-        set_tests_properties(scenes-${window}-classic PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=classic")
+    foreach(scenario limits oc)
+        add_test(NAME firmware-${scenario} COMMAND centurion-hometab-test --firmware ${scenario})
+        set_tests_properties(firmware-${scenario} PROPERTIES TIMEOUT 60
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_FWATTR_BASE=${CMAKE_CURRENT_BINARY_DIR}/firmware-${scenario}")
     endforeach()
     # Read once at start-up by fwattrtab.cpp, so the test cannot set it itself.
     set_property(TEST scenes-limits APPEND PROPERTY ENVIRONMENT "CENTURION_FWATTR_BASE=${CMAKE_CURRENT_BINARY_DIR}/scenes-fwattr")
@@ -507,10 +498,8 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME healthnavigation COMMAND centurion-hometab-test --health-nav)
     add_test(NAME systeminfo COMMAND centurion-hometab-test --system-info)
     add_test(NAME optimizelazy COMMAND centurion-hometab-test --optimize-lazy)
-    foreach(ui experimental classic)
-        add_test(NAME optimizehistory-${ui} COMMAND centurion-hometab-test --optimize-history)
-        set_tests_properties(optimizehistory-${ui} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=${ui}")
-    endforeach()
+    add_test(NAME optimizehistory COMMAND centurion-hometab-test --optimize-history)
+    set_tests_properties(optimizehistory PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(centurion-healthrefresh-test tests/healthrefresh_test.cpp)
     set_target_properties(centurion-healthrefresh-test PROPERTIES AUTOMOC OFF)
     add_test(NAME healthrefresh COMMAND centurion-healthrefresh-test)
@@ -531,7 +520,7 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME livetiles COMMAND centurion-hometab-test --live-tiles)
     add_test(NAME studiowidgets COMMAND centurion-hometab-test --studio-widgets)
     add_test(NAME pipewirerestart COMMAND centurion-hometab-test --pipewire-restart)
-    set_tests_properties(studiowidgets PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=experimental")
+    set_tests_properties(studiowidgets PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     foreach(graphics plain rich)
         add_test(NAME miscpage-${graphics} COMMAND centurion-hometab-test --misc-page)
         set_tests_properties(miscpage-${graphics} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_GRAPHICS=${graphics}")
@@ -587,11 +576,9 @@ if(CENTURION_BUILD_TESTS)
             list(APPEND visual_languages tr)
         endif()
         foreach(lang IN LISTS visual_languages)
-            foreach(visual_mode IN ITEMS experimental classic)
-                add_test(NAME simulation-visual-${visual_mode}-${lang}-${scale} COMMAND centurion-simulation-visual-test)
-                set_tests_properties(simulation-visual-${visual_mode}-${lang}-${scale} PROPERTIES
-                    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=${scale};QT_FONT_DPI=96;CENTURION_LANG=${lang};CENTURION_VISUAL_MODE=${visual_mode};LC_ALL=C.UTF-8")
-            endforeach()
+            add_test(NAME simulation-visual-${lang}-${scale} COMMAND centurion-simulation-visual-test)
+            set_tests_properties(simulation-visual-${lang}-${scale} PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=${scale};QT_FONT_DPI=96;CENTURION_LANG=${lang};LC_ALL=C.UTF-8")
         endforeach()
     endforeach()
 
@@ -610,12 +597,8 @@ if(CENTURION_BUILD_TESTS)
         SOURCES tests/appearance_layout_test.cpp src/theme.cpp src/theme.h src/charts.cpp src/charts.h)
     centurion_add_test(centurion-columnbox-test TEST columnbox TIMEOUT 60 OFFSCREEN LIBS Qt6::Widgets
         SOURCES tests/columnbox_test.cpp src/experimentalui.h src/glyphs.h src/theme.cpp src/theme.h)
-    centurion_add_test(centurion-dialogsizes-test LIBS Qt6::Widgets
+    centurion_add_test(centurion-dialogsizes-test TEST dialogsizes TIMEOUT 60 OFFSCREEN LIBS Qt6::Widgets
         SOURCES tests/dialogsizes_test.cpp src/dialogsizes.h src/tablefit.h src/glyphs.h src/theme.cpp src/theme.h)
-    foreach(ui experimental classic)
-        add_test(NAME dialogsizes-${ui} COMMAND centurion-dialogsizes-test ${ui})
-        set_tests_properties(dialogsizes-${ui} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
-    endforeach()
     centurion_add_test(centurion-columnturn-test TEST columnturn TIMEOUT 60 OFFSCREEN LIBS Qt6::Widgets
         SOURCES tests/columnturn_test.cpp src/experimentalui.h src/glyphs.h src/theme.cpp src/theme.h)
     centurion_add_test(centurion-layoutrest-test TEST layoutrest TIMEOUT 60 OFFSCREEN LIBS Qt6::Widgets Qt6::Svg
@@ -826,7 +809,7 @@ if(CENTURION_BUILD_TESTS)
     set_tests_properties(gpucurve-widget-150 PROPERTIES TIMEOUT 60 ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5")
     # The live readout changes its length every second: at no width may that move the graph.
-    set(_steady_env "QT_QPA_PLATFORM=offscreen;CENTURION_UI=experimental;LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/fake-nvml:${CMAKE_CURRENT_BINARY_DIR}/fake-cuda")
+    set(_steady_env "QT_QPA_PLATFORM=offscreen;LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/fake-nvml:${CMAKE_CURRENT_BINARY_DIR}/fake-cuda")
     add_test(NAME gpucurve-steady COMMAND centurion-gpucurve-test --steady)
     set_tests_properties(gpucurve-steady PROPERTIES TIMEOUT 120 ENVIRONMENT "${_steady_env}")
     # A hand on the graph: dragging, undo, reset, unsaved edits.
@@ -856,7 +839,7 @@ if(CENTURION_BUILD_TESTS)
         src/diagsources.cpp src/diagsources.h src/operationevents.h src/diagreportview.h
         DEFINITIONS CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture")
     # The AMD GPU page on made-up sysfs trees: privileged:: stand-ins, no writes.
-    centurion_add_test(centurion-amdgputab-test LIBS Qt6::Widgets Qt6::DBus
+    centurion_add_test(centurion-amdgputab-test TEST amdgputab TIMEOUT 60 OFFSCREEN LIBS Qt6::Widgets Qt6::DBus
         SOURCES tests/amdgputab_test.cpp
         src/amdgputab.cpp src/amdgputab.h src/amdgpu.cpp src/amdgpu.h src/foldgrid.h src/wraprow.h
         src/platformprofile.cpp src/platformprofile.h src/unlock.cpp src/unlock.h src/onscreen.h
@@ -864,10 +847,6 @@ if(CENTURION_BUILD_TESTS)
         DEFINITIONS CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture"
         AMDGPU_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/amdgpu/snapshots")
     set_source_files_properties(tests/amdgputab_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
-    foreach(ui experimental classic)
-        add_test(NAME amdgputab-${ui} COMMAND centurion-amdgputab-test)
-        set_tests_properties(amdgputab-${ui} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=${ui}")
-    endforeach()
     centurion_add_test(centurion-ryzenadvanced-test TEST ryzenadvanced TIMEOUT 15 OFFSCREEN LIBS Qt6::Widgets
         SOURCES tests/ryzenadvanced_test.cpp src/ryzenadvanced.cpp src/ryzenadvanced.h)
     centurion_add_test(centurion-cpuinventory-test TEST cpuinventory TIMEOUT 15 OFFSCREEN LIBS Qt6::Widgets
@@ -917,7 +896,7 @@ if(CENTURION_BUILD_TESTS)
         src/charts.cpp src/charts.h src/diagsources.cpp src/netfirewall.cpp src/netfirewall.h src/netrules.cpp
         src/netlookup.cpp src/netlookup.h src/outputtables.cpp src/outputtables.h src/theme.cpp src/theme.h src/unlock.h src/klogview.cpp src/eventinfo.cpp
         src/privileged.cpp src/operationevents.h src/traffic.cpp src/trafficchartdialog.cpp
-        src/wifitab.cpp src/wifichanneldialog.cpp src/wifiscan.cpp
+        src/wifitab.cpp src/wifiscan.cpp
         DEFINITIONS CENTURION_HELPER_DIR="${CMAKE_CURRENT_BINARY_DIR}/netpage-test-helpers"
         CENTURION_CONN_LOG="${CMAKE_CURRENT_BINARY_DIR}/netpage-test-connections.log" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
     centurion_add_test(centurion-wifichannels-test TEST wifichannels TIMEOUT 60 OFFSCREEN LIBS Qt6::Widgets

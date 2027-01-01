@@ -253,7 +253,7 @@ AudioControlsDialog::AudioControlsDialog(QWidget *parent) : QDialog(parent) {
     layout->addLayout(form);
     auto *refresh = new QPushButton(tr("Refresh"));
     auto *close = new QPushButton(tr("Close"));
-    layout->addLayout(dialoglook::foot({refresh}, close, false));
+    layout->addLayout(dialoglook::foot({refresh}, close));
     connect(refresh, &QPushButton::clicked, this, [this, speaker, mic] {
         change(QStringLiteral("speaker"), speaker);
         change(QStringLiteral("microphone"), mic);

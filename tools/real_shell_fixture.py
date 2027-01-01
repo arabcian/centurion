@@ -87,7 +87,7 @@ def command(bwrap, binary, root, out, pages, args):
         if Path(path).exists():
             cmd += ['--ro-bind', path, path]
     cmd += ['--ro-bind', str(binary), '/app/centurion', '--ro-bind', str(root/'sys'), '/sys', '--ro-bind', str(root/'proc'), '/proc', '--ro-bind', str(root/'marker'), '/centurion-shell-fixture-v1', '--bind', str(out), '/output', '--remount-ro', '/', '--chdir', '/state']
-    env = {'PATH':'/nonexistent', 'QT_QPA_PLATFORM':'offscreen', 'QT_SCALE_FACTOR':args.scale, 'QT_FONT_DPI':'96', 'LC_ALL':'C.UTF-8', 'CENTURION_UI':args.mode, 'CENTURION_LANG':args.lang, 'CENTURION_FIXTURE_ID':args.fixture, 'CENTURION_FIXTURE_PAGES':','.join(pages), 'CENTURION_FIXTURE_SIZE':args.size, 'CENTURION_FIXTURE_THEME':args.theme}
+    env = {'PATH':'/nonexistent', 'QT_QPA_PLATFORM':'offscreen', 'QT_SCALE_FACTOR':args.scale, 'QT_FONT_DPI':'96', 'LC_ALL':'C.UTF-8', 'CENTURION_LANG':args.lang, 'CENTURION_FIXTURE_ID':args.fixture, 'CENTURION_FIXTURE_PAGES':','.join(pages), 'CENTURION_FIXTURE_SIZE':args.size, 'CENTURION_FIXTURE_THEME':args.theme}
     if args.fixture == 'amd-nvidia': env['CENTURION_LIGHTING_FORCE']='1'
     if args.fixture == 'intel-nvidia': env['CENTURION_ZONE4_FORCE']='1'
     for key, val in env.items():
@@ -100,7 +100,7 @@ def validate(out, args, pages):
     if not report.is_file() or report.is_symlink() or report.stat().st_size > 1024*1024:
         raise ValueError('missing or invalid manifest')
     data = json.loads(report.read_text())
-    if data.get('schema') != 1 or data.get('ok') is not True or data.get('fixture') != args.fixture or data.get('mode') != args.mode or sorted(pages) != sorted(data.get('pages',[])) or data.get('theme') != args.theme or data.get('scale') != args.scale or data.get('language') != args.lang or data.get('requested_size') != args.size or not data.get('health_targets'):
+    if data.get('schema') != 1 or data.get('ok') is not True or data.get('fixture') != args.fixture or sorted(pages) != sorted(data.get('pages',[])) or data.get('theme') != args.theme or data.get('scale') != args.scale or data.get('language') != args.lang or data.get('requested_size') != args.size or not data.get('health_targets'):
         raise ValueError('manifest does not prove expected pages')
     shots = data.get('screenshots', [])
     if not isinstance(shots,list) or not 1 <= len(shots) <= 256 or len(set(shots)) != len(shots):
@@ -151,7 +151,7 @@ def fixture_digest(root):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('binary',type=Path); p.add_argument('output',type=Path)
-    p.add_argument('--fixture',choices=FIXTURES,default=FIXTURES[0]); p.add_argument('--mode',choices=('classic','experimental'),default='experimental')
+    p.add_argument('--fixture',choices=FIXTURES,default=FIXTURES[0])
     p.add_argument('--lang',choices=('en','tr'),default='en'); p.add_argument('--scale',choices=('1','1.25','1.5','1.75','2'),default='1')
     p.add_argument('--size',choices=('760x540','900x650','1280x800'),default='900x650'); p.add_argument('--theme',choices=('graphite','gruvbox','oled-black','pastel-mint-cream'),default='graphite')
     p.add_argument('--baseline',type=Path); p.add_argument('--require-baseline',action='store_true')

@@ -44,14 +44,6 @@ static constexpr double RISK_FLAG = -0.05;
 
 // The first tab: the machine, how the result came about, the advice and what was observed.
 void OptimizeTab::reportSummary(QVBoxLayout *v, const QJsonObject &d, bool exploreOnly) const {
-    if (exploreOnly && !studio_) {  // the Experimental page keeps the proposal and decides beside its list
-        auto *notice = new QLabel(d.contains(QStringLiteral("context_changed"))
-            ? tr("Autotune finished, but the power profile changed during the request. "
-                          "The result is read-only; run Autotune again before applying.")
-            : tr("Explore is a read-only report. Values below come from this result, not the editable optimization table. Use these weights to run a new Autotune before saving or applying."));
-        notice->setWordWrap(true);
-        v->addWidget(notice);
-    }
     auto *head = new QLabel(QCoreApplication::translate("OptimizeTab", "<b>Machine</b>&nbsp; %1").arg(d.value("profile_summary").toString().toHtmlEscaped()));
     head->setWordWrap(true);
     head->setTextFormat(Qt::RichText);
@@ -78,8 +70,7 @@ void OptimizeTab::reportSummary(QVBoxLayout *v, const QJsonObject &d, bool explo
         v->addWidget(perf);
     }
     if (d.value(QStringLiteral("explore_available")).toBool()) {
-        auto *hint = new QLabel(studio_ ? tr("Fast result: other balances and close calls were skipped. “Explore…” beside the proposal works them out.")
-            : QCoreApplication::translate("OptimizeTab", "Fast result: trade-offs and weight sensitivity were skipped. Use Explore after closing this report to calculate comparisons on demand."));
+        auto *hint = new QLabel(tr("Fast result: other balances and close calls were skipped. “Explore…” beside the proposal works them out."));
         hint->setWordWrap(true);
         v->addWidget(hint);
     }
@@ -451,7 +442,7 @@ void OptimizeTab::reportPredictions(QDialog &dlg, QVBoxLayout *v, const QJsonObj
 }
 
 // How many values are proposed, and what is left out and why.
-void OptimizeTab::reportFoot(QVBoxLayout *v, const QJsonObject &d, const QStringList &notLoaded, bool exploreOnly, int changing) {
+void OptimizeTab::reportFoot(QVBoxLayout *v, const QJsonObject &d, const QStringList &notLoaded, int changing) {
     const auto count = d.value("preset").toObject().value("values").toObject().size() - notLoaded.size();
     QStringList off, forGoal;
     const auto unneeded = autotunereport::leftOut(d, true);
@@ -463,9 +454,7 @@ void OptimizeTab::reportFoot(QVBoxLayout *v, const QJsonObject &d, const QString
     }
     off << notLoaded;
     off.removeDuplicates();
-    auto *foot = muted((studio_ ? tr("%1 proposed values; %2 of them differ from now or could not be read. Nothing is written before Apply.%3")
-                                  : exploreOnly ? tr("Explore only: %1 proposed values; %2 displayed rows differ or have unverified live values. The editor was not changed.%3")
-                                  : tr("%1 proposed values; %2 displayed rows differ or have unverified live values. Nothing has been written to hardware: review selections in the tab, then Apply checked.%3"))
+    auto *foot = muted(tr("%1 proposed values; %2 of them differ from now or could not be read. Nothing is written before Apply.%3")
                            .arg(count).arg(changing)
                            .arg(off.isEmpty() ? QString() : tr("\nNot offered on this machine/kernel: ") + off.join(QStringLiteral(", "))));
     if (!forGoal.isEmpty()) foot->setText(foot->text() + QLatin1Char('\n') + workloadnote::tr(QT_TRANSLATE_NOOP("WorkloadNote", "Left out for this goal: %1")).arg(forGoal.join(QStringLiteral(", "))));
@@ -473,7 +462,6 @@ void OptimizeTab::reportFoot(QVBoxLayout *v, const QJsonObject &d, const QString
 }
 
 void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &notLoaded, bool exploreOnly) {
-    if (!studio_) buildAllRows();  // reads or sets the editors of rows on any page
     const QString goal = d.value("goal").toString();
 
     const auto session = unlock::Manager::instance().writeSession();
@@ -484,7 +472,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     auto *root = new QVBoxLayout(&dlg);
     auto *tabs = new QTabWidget;
     root->addWidget(tabs, 1);
-    const auto scrollPage = [this, tabs](const QString &title) {
+    const auto scrollPage = [tabs](const QString &title) {
         auto *scroll = new QScrollArea;
         scroll->setWidgetResizable(true);
         auto *page = new QWidget;
@@ -505,7 +493,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     v = scrollPage(tr("Predictions & trade-offs"));
     bool rerun = false;
     reportPredictions(dlg, v, d, rerun);
-    reportFoot(v, d, notLoaded, exploreOnly, changing);
+    reportFoot(v, d, notLoaded, changing);
     v->addStretch();
     tabs->setCurrentWidget(recommendations);
 

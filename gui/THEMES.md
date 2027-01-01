@@ -1,18 +1,18 @@
 # Centurion colour themes
 
-The Home screen **Theme** selector controls the look of the entire Qt application, for both the **Experimental** and **Classic** interfaces. Pick a theme to apply it in place. The selector, gallery and valid custom palette save use the same live preference path; changing UI mode, density, typography or language is still a separate restart preference. Legacy diagnostic rich text and cached brushes/icons may still need presentation migration. The selection is saved in `~/.config/centurion/gui.ini` under the `theme` key.
+The Home screen **Theme** selector controls the look of the entire Qt application, in both drawings, **Rich** and **Plain** (*Preferences → Drawing*; Rich is the default, and a change takes effect at the next start). Pick a theme to apply it in place. The selector, gallery and valid custom palette save use the same live preference path; changing the drawing, density, typography or language is still a separate restart preference. Legacy diagnostic rich text and cached brushes/icons may still need presentation migration. The selection is saved in `~/.config/centurion/gui.ini` under the `theme` key.
 
 In a KDE Plasma session, choose **Follow KDE Plasma** to use the desktop’s active color scheme and accent in Centurion. Centurion reads KDE’s settings, adapts the colors for its controls and charts, and updates them in place after a desktop theme change. If the KDE color settings are unavailable, Centurion uses Graphite until it can read them again. Choosing a built-in or custom Centurion palette turns off following.
 
-Both interfaces have the same 66 theme IDs, each with its own colours:
+Both drawings have the same 66 theme IDs, each with its own colours:
 
-- **Experimental** has deep surfaces, near-white text and luminous accents (`gui/src/studiopalettes.h`). The 20 IDs that begin with
+- **Rich** has deep surfaces, near-white text and luminous accents (`gui/src/studiopalettes.h`). The 20 IDs that begin with
   `pastel-` are futuristic themes there, listed in the next section.
-- **Classic** keeps its earlier palettes, the pastel ones included. The descriptions after the next section are about these.
+- **Plain** has the earlier palettes, the pastel ones included. The descriptions after the next section are about these.
 
-## Futuristic themes (Experimental)
+## Futuristic themes (Rich)
 
-| Theme | Surface | Accent | Same ID in Classic |
+| Theme | Surface | Accent | Same ID in Plain |
 | --- | --- | --- | --- |
 | Cyan Grid | Dark cyan | Electric cyan | Sea Glass |
 | Ion Blue | Deep blue | Bright blue | Sky Cotton |
@@ -38,9 +38,9 @@ Both interfaces have the same 66 theme IDs, each with its own colours:
 To add or change one, edit the table in `tools/generate_studio_palettes.py` (surface hue, chroma, accent) and run the script. It works out
 all 19 colours and keeps text and accents readable on every surface.
 
-## Classic palettes
+## Palettes of the plain drawing
 
-Classic keeps all 36 previous themes (the original 21 plus 15 community presets) and their saved IDs. The 36 palettes use muted backgrounds and softer highlights. Graphite pairs slate with mist blue. Both interfaces share rounded cards, raised buttons and recessed inputs. The 20 pastel palettes and OLED Black keep their original colours.
+Plain keeps all 36 previous themes (the original 21 plus 15 community presets) and their saved IDs. The 36 palettes use muted backgrounds and softer highlights. Graphite pairs slate with mist blue. Both drawings share rounded cards, raised buttons and recessed inputs. The 20 pastel palettes and OLED Black keep their original colours.
 
 Six additional cool palettes are available in the gallery.
 
@@ -63,7 +63,7 @@ Three signature palettes were drawn for Centurion itself.
 
 ## Accent colour
 
-*Preferences* (Classic: *Appearance*) has a row of accent swatches: the theme's own accent, eight presets and a free
+*Preferences* has a row of accent swatches: the theme's own accent, eight presets and a free
 choice. A chosen accent stays when you switch themes, including *Follow KDE Plasma* and a custom palette. Centurion
 darkens or lightens it on each theme until it reaches 4.5:1 on every surface, so the same gold looks deeper on a light
 theme. It is saved as `ui/accent` in `gui.ini` and does not change the palette itself, its export or the contrast audit.
@@ -94,7 +94,7 @@ The 15 community presets are listed below.
 ## 20 additional pastel colourways
 
 The newest set deliberately favours **non-blue hues** and uses pastel-tinted *surfaces*,
-not just a differently coloured accent. They are the Classic colours of these 20 IDs.
+not just a differently coloured accent. They are the Plain colours of these 20 IDs.
 
 | New theme | Style / dominant hue |
 | --- | --- |
@@ -128,7 +128,7 @@ surface ordering, correct light/dark classification, and hue diversity.
 
 The theme selector displays an inline three-colour swatch (background, text and accent) for each preset. The gallery shows each one as a small Centurion window; double-click applies it. A colour change does not change system power profiles, tuning data, or hardware settings.
 
-**For developers:** the Classic palettes are defined in `gui/src/theme.cpp`, those of Experimental in the generated `gui/src/studiopalettes.h`; each preset contains exactly 19 tokens used by the Qt application stylesheet. Light themes use contrast-aware active-selection text and hover surfaces. Run `python gui/tests/theme_palettes_static_test.py` to validate the palette table without building Qt. This is a *static* test, not a GUI rendering or compilation check.
+**For developers:** the Plain palettes are defined in `gui/src/theme.cpp`, those of Rich in the generated `gui/src/studiopalettes.h`; each preset contains exactly 19 tokens used by the Qt application stylesheet. Light themes use contrast-aware active-selection text and hover surfaces. Run `python gui/tests/theme_palettes_static_test.py` to validate the palette table without building Qt. This is a *static* test, not a GUI rendering or compilation check.
 
 ### Profiling a slow theme change
 

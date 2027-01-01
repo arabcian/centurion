@@ -148,7 +148,7 @@ Centurion is the successor to LPM. Install **over** the old installation; do not
 
 1. Log out and back in, then launch **Centurion** from your application menu (or run `centurion --window`).
 2. Use the **Setup wizard** to review detected hardware, choose backups, scenes, game integration, notifications and optional services.
-3. Open **Home → Device info…** to review the recognized model and capabilities. The exact navigation may differ in the Classic layout.
+3. Open **Home → Device info…** to review the recognized model and capabilities.
 4. Keep boot-time tuning disabled until you have tested the settings on your machine.
 
 [Getting started](docs/TUTORIAL.md) ([Türkçe](docs/TUTORIAL_TR.md)) · [First ten minutes in the Handbook](docs/HANDBOOK.md#1-first-ten-minutes)
@@ -315,7 +315,7 @@ ctest --test-dir gui/build --output-on-failure
 ```
 
 All CI checks on your own computer, without root: `scripts/ci-local.sh`. To test several pull requests in one round,
-merged into `experimental` in a worktree of their own: `scripts/ci-local.sh --prs 71 72`. `--base main` uses the 0.9.1 line instead.
+merged into `experimental` in a worktree of their own: `scripts/ci-local.sh --prs 71 72`. `--base main` uses the 0.9.x line instead.
 
 CI includes Rust and GUI checks. Passing software tests does not qualify a hardware write on a new model. How to help: [CONTRIBUTING.md](CONTRIBUTING.md). Security problems: [SECURITY.md](SECURITY.md).
 

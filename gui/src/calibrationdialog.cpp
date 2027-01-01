@@ -184,17 +184,16 @@ private:
 
 namespace {
 
-/// A choice between a few words: one rail in the experimental interface, plain radio buttons in the classic one.
+/// A choice between a few words: one rail.
 QWidget *segments(QButtonGroup *group, const QStringList &names) {
-    const bool studio = theme::experimentalEnabled();
-    QWidget *host = studio ? new QFrame : new QWidget;
+    QWidget *host = new QFrame;
     auto *row = new QHBoxLayout(host);
-    row->setContentsMargins(studio ? QMargins(3, 3, 3, 3) : QMargins());
-    row->setSpacing(studio ? 2 : theme::GAP_M);
-    if (studio) host->setObjectName(QStringLiteral("segmentRail"));
+    row->setContentsMargins(QMargins(3, 3, 3, 3));
+    row->setSpacing(2);
+    host->setObjectName(QStringLiteral("segmentRail"));
     for (int i = 0; i < names.size(); ++i) {
         auto *b = new QRadioButton(names.at(i));
-        if (studio) b->setObjectName(QStringLiteral("segment"));
+        b->setObjectName(QStringLiteral("segment"));
         group->addButton(b, i);
         row->addWidget(b);
     }
@@ -204,8 +203,7 @@ QWidget *segments(QButtonGroup *group, const QStringList &names) {
 
 QFrame *card(QVBoxLayout *&column) {
     auto *frame = new QFrame;
-    if (theme::experimentalEnabled()) frame->setObjectName(QStringLiteral("diagCard"));
-    else frame->setFrameShape(QFrame::StyledPanel);
+    frame->setObjectName(QStringLiteral("diagCard"));
     column = new QVBoxLayout(frame);
     column->setContentsMargins(theme::GAP_M, theme::GAP_M, theme::GAP_M, theme::GAP_M);
     column->setSpacing(theme::GAP_S);
@@ -245,7 +243,7 @@ CalibrationDialog::CalibrationDialog(const Setup &setup, QWidget *parent) : QDia
     start_->setObjectName(QStringLiteral("btnAccent"));
     start_->setDefault(true);
     all->addLayout(words);
-    all->addLayout(dialoglook::foot({start_, cancelBoot_}, close, false));
+    all->addLayout(dialoglook::foot({start_, cancelBoot_}, close));
     connect(close, &QPushButton::clicked, this, &QDialog::reject);
     connect(start_, &QPushButton::clicked, this, &QDialog::accept);
     connect(cancelBoot_, &QPushButton::clicked, this, [this] { cancelScheduled_ = true; accept(); });
@@ -364,7 +362,7 @@ QWidget *CalibrationDialog::optionsCard() {
     /// What an option costs, in one line under it.
     const auto remark = [grid](const QString &words) {
         auto *l = text(words, "sensorDetail", true);
-        l->setIndent(theme::experimentalEnabled() ? 43 : 25);  // under the words of the option
+        l->setIndent(43);  // under the words of the option
         grid->addWidget(l, grid->rowCount(), 0, 1, 2);
     };
     const auto choice = [](std::initializer_list<std::pair<QString, const char *>> values) {

@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Changed: one interface, two drawings
+- **The Classic interface is gone.** Everybody has the interface with the navigation bar. Whoever had chosen Classic gets it with the rich drawing at the next start; themes, scenes, presets and the other settings stay.
+- **Home → Preferences → Drawing** chooses between *Rich* (the default: light, gradients, glass and animation) and *Plain* (the same pages in flat colours, with the earlier palettes). The choice is kept; Centurion offers to restart for it. `CENTURION_GRAPHICS=rich|plain` still overrides it for one run; `CENTURION_UI` has no meaning any more.
+
 ### Changed
 - **cTGP and Dynamic Boost take their limits from the BIOS on every model.** The firmware's own list of values for the fitted GPU was only read on the
   Legion Pro 5 16IRX8. Now it is asked for everywhere, and only listed values are written. A BIOS without the list keeps the fixed limits. Models whose
@@ -16,6 +20,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Live verification after a scene also reads the limits written over Lenovo WMI** (cTGP, Dynamic Boost and the ones above) back from the firmware. They
   were always listed as unverified. Without an answer, as with the NVIDIA GPU off, they still are; a different value fails the check like any other limit.
 - **The cTGP ceiling subtracts the GPU's real Dynamic Boost,** the highest value the BIOS lists, instead of always 25 W.
+
+### Changed: PGO builds
+- **The PGO training run also opens the Health pages.** It walked only the tabs before, so clang took nearly all code of the Health pages for never used and optimized it for size. What needs root, an unlocked Centurion or a click is still not covered. The run takes about 10 seconds longer, and keeps its state files in the private folder even when `XDG_STATE_HOME` is set.
 
 ## [2027.1.0] - 2027-01-01
 

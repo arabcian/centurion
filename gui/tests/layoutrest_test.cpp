@@ -67,7 +67,6 @@ int main(int argc, char **argv) {
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, tmp.path());
     CHECK(theme::saveTheme(QStringLiteral("pastel-dusty-coral")));
     theme::load();
-    CHECK(theme::experimentalEnabled());
     theme::apply(app);
     // After a short window grows, the scrollbar itself must not keep a row folded.
     {

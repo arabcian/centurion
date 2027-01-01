@@ -100,7 +100,6 @@ protected:
     void resizeEvent(QResizeEvent *e) override;
 
 private:
-    void fitTabs();
     void assignPageIds();
     /// The tab with this canonical page id, or -1.
     int pageIndex(const QString &id) const;
@@ -136,16 +135,14 @@ private:
     int pageHistoryPos_ = -1;
     bool replayingPageHistory_ = false;
     QTabWidget *tabs_ = nullptr;
-    int tabW_ = -1;
     shell::Backdrop *expShell_ = nullptr;    // Experimental: the window behind the pages
     shell::TopBar *expBar_ = nullptr;        // brand, page keys, state chips, tools
     QPushButton *expOperations_ = nullptr, *expFavorites_ = nullptr;
-    QToolButton *lockButton_ = nullptr;  // unlock PIN (unlock.h): classic tab corner / experimental top bar
+    QToolButton *lockButton_ = nullptr;  // unlock PIN (unlock.h), in the top bar
     QPushButton *expProfileChip_ = nullptr;  // top bar: current power profile
     QPushButton *expSceneChip_ = nullptr;    // top bar: active scene
     QList<QPushButton *> expNavButtons_;
     bool expNamesHidden_ = false;            // Ctrl+B: page keys without their names
-    QWidget *mark_ = nullptr;  // brand: icon + wordmark, floated over the header bezel
     HomeTab *home_;
     RyzenTab *ryzen_ = nullptr;
     IntelTab *intel_ = nullptr;

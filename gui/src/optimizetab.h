@@ -138,7 +138,7 @@ private:
     static constexpr const char *GROUPS[] = {"CPU", "Memory", "Scheduler", "Storage", "Network", "Devices", "Power", "Stability"};
     friend class optimizestudio::Page;
     QPushButton *back_ = nullptr, *forward_ = nullptr;  // beside the key that applies
-    optimizestudio::Page *studio_ = nullptr;  // the Experimental face of this tab; Classic has none
+    optimizestudio::Page *studio_ = nullptr;  // the face of this tab
     bool settingsShown() const;
     static bool onBattery();
     onscreen::PollPause *pause_ = nullptr;
@@ -154,7 +154,6 @@ private:
         // What the full describe says of the setting beyond its value; a light one leaves it as it is.
         int risk = 0;             // tuneplan::Risk, the highest any of its values has
         QJsonObject riskWhen;     // the values that is for (tuneplan::riskOf)
-        bool hotplug = false;
         QString riskWhy, unit;    // unit: of a plain number
         QJsonValue step;          // a number, or "pow2"
         QJsonObject limits;       // {"min", "max", "by"}: what holds at this moment, within min and max
@@ -172,15 +171,9 @@ private:
         QString liveTip;       // more about the live value: files, garbage collection, the NPU
         QString shadowedBy;    // label of the checked global row that covers this one (tune::SHADOWS)
         QCheckBox *include = nullptr;
-        QLabel *name = nullptr, *cur = nullptr, *bootValue = nullptr, *baseline = nullptr, *viewState = nullptr;
         bool cached = false;
-        QComboBox *filter = nullptr;
-        QGridLayout *grid = nullptr;
-        QWidget *stripe = nullptr, *target = nullptr;  // target: the storage "verify" button
-        int gridLine = -1;
         QComboBox *combo = nullptr;
         Int64SpinBox *spin = nullptr;  // 64-bit: dirty limits exceed INT_MAX
-        QPushButton *revert = nullptr;
         // The widgets above exist once the row's page was built (buildSection): a row on a page
         // nobody opened has none, and is never checked or edited until it is built.
         int section = -1;
@@ -189,8 +182,6 @@ private:
     // One page of rows: an Optimize group tab, or a System tools page (home).
     struct RowSection {
         QString group, home;
-        QWidget *page = nullptr;
-        QGridLayout *grid = nullptr;
         bool built = false;
     };
 
@@ -211,7 +202,6 @@ private:
     static bool isBuiltin(const QString &name);  // and nobody edited it
     QString includeTip(const Row &r) const;
     bool focusSettingKey(const QString &key);
-    static void revealRow(const Row &r);
     static void readFacts(Row &r, const QJsonObject &o);
     QString pendingNavigationKey_;
     void updateRow(Row &r, const QJsonObject &o);
@@ -244,9 +234,8 @@ private:
     bool setEditorValue(Row &r, const QString &v);
     bool differs(const Row &r) const;
     void markRow(Row &r);
-    void updateRowPresentation(Row &r);
     void setReadbackStale(bool stale);
-    QString changePreview(const QJsonObject &values, bool forBoot) const;
+    QString changePreview(const QJsonObject &values) const;
     /// Greys out (and unchecks) every row a checked global row covers (describe "shadows").
     void applyShadows();
     /// Checking `key` at `value` would shadow one of `keys`.
@@ -268,7 +257,6 @@ private:
     int loadPresetObject(const QJsonObject &p, QStringList *skipped, bool fillDefaults = true, Fill *fill = nullptr);
     /// `values` plus every other available row at its boot-guard default (bootValueFor).
     QJsonObject selectedStorage(const QJsonObject &values, bool instances = false) const;
-    QJsonObject withBootDefaults(const QJsonObject &values) const;
     /// Value for a row a preset leaves out: the one centurion-boot-guard captured early in this boot
     /// (/var/lib/centurion/defaults.json, `defs`); for a row the snapshot does not hold, the live
     /// value while Centurion has not changed it (*live = true). Empty: nothing trustworthy.
@@ -322,7 +310,7 @@ private:
     void keepOnlySelected(QDialog &dlg, QTableWidget *table, const QJsonObject &values, const QJsonObject &initialSelection);
     int reportRecommendations(QDialog &dlg, QVBoxLayout *v, const QJsonObject &d, const QStringList &notLoaded, bool exploreOnly);
     void reportPredictions(QDialog &dlg, QVBoxLayout *v, const QJsonObject &d, bool &rerun) const;
-    void reportFoot(QVBoxLayout *v, const QJsonObject &d, const QStringList &notLoaded, bool exploreOnly, int changing);
+    void reportFoot(QVBoxLayout *v, const QJsonObject &d, const QStringList &notLoaded, int changing);
     /// The calibration menu, for now or for the next boot (tune-helper calibrate_now / calibrate_on_boot).
     void openCalibration(bool atBoot);
     void startCalibration(QJsonObject req);
@@ -347,7 +335,6 @@ private:
     /// `verifiedFor` not empty: the helper applies only with a verification for that goal and those weights.
     void applyValues(const QJsonObject &values, const QString &preset, const QJsonObject &verifiedFor = {}, bool approvedPreset = false,
                      const QJsonObject &storageInstances = {}, bool trial = false);
-    void revertRow(const QString &key);
     /// `unreached` gets the reason when no helper answered (`then` is not called); nothing at all is called while busy_.
     void runOp(const QJsonObject &req, const QString &what, std::function<void(const QJsonObject &)> then = {},
                std::function<void(const QString &)> unreached = {});
@@ -365,7 +352,7 @@ private:
 
     QList<Row> rows_;
     QList<RowSection> sections_;
-    QJsonObject topology_, state_, boot_, isolation_, baselineValues_;
+    QJsonObject topology_, state_, boot_, baselineValues_;
     bool readbackStale_ = true;
     QJsonArray discovered_;  // scheduler entries the helper's table does not know (read-only)
     QJsonArray shadows_;     // tune::SHADOWS: {"global", "when", "keys"}
@@ -387,9 +374,9 @@ private:
     /// What did not stand after `request`, as text: for a message box and for the approval of several presets.
     QString issueDetails(const QJsonObject &request, const QJsonObject &reply) const;
     tunerefusal::Words words() const;
-    /// Classic: 20 seconds to keep the risky values, in a window of their own.
+    /// 20 seconds to keep the risky values, in a window of their own.
     void offerTrial(const QJsonObject &trial);
-    /// Classic: the values of the highest risk, each confirmed by itself. False: one was not.
+    /// The values of the highest risk, each confirmed by itself. False: one was not.
     bool confirmCritical(const QJsonObject &values, QJsonObject *confirmed);
     QStringList reportedDrift_;
     QString reportedDriftCandidates_, firmware_, swapTiers_;

@@ -295,7 +295,7 @@ static void editorTests() {
         Q_EMIT chips.last()->clicked();
         check(!tab.hasUnappliedChanges(), "a colour picked for an effect that is gone changes nothing");
     }
-    if (theme::experimentalEnabled()) {
+    {
         // A message lies over the keyboard's box: the keyboard neither moves nor changes its size.
         LightingTab tab(access);
         tab.resize(1400, 850);
@@ -1007,7 +1007,7 @@ print('{"ok":true,"frames":1}', flush=True)
     LightingTab spectrum(access);
     Zone4Tab zone4(access);
     check(waitFor([&] { return spectrum.ready() && !spectrum.busy(); }), "read-only Spectrum preview loads while locked");
-    if (theme::experimentalEnabled()) {
+    {
         // The effects, the keyboard and the open effect's settings: in every width, all three stay on the page.
         auto *deck = spectrum.findChild<QWidget *>(QStringLiteral("lightingWorkspace"));
         auto *board = spectrum.findChild<KeyboardView *>();
@@ -1024,24 +1024,6 @@ print('{"ok":true,"frames":1}', flush=True)
         }
         const auto centre = board->mapTo(deck, board->rect().center());
         check(std::abs(centre.x() - deck->width() / 2) <= 4, "the keyboard stands in the middle");
-    } else {
-    auto *split = spectrum.findChild<QSplitter *>(QStringLiteral("lightingWorkspace"));
-    check(split && split->count() == 2, "profile editor has both panes");
-    auto *workspace = split->parentWidget();
-    auto *compact = workspace->findChild<QTabWidget *>();
-    spectrum.resize(1800, 900);
-    spectrum.show();
-    QApplication::processEvents();
-    for (int tab : {0, 1}) {
-        workspace->setFixedWidth(350);
-        check(compact && compact->isVisible() && compact->count() == 2, "narrow editor shows tabs");
-        compact->setCurrentIndex(tab);
-        workspace->setFixedWidth(1700);
-        QApplication::processEvents();
-        check(split->isVisible() && split->count() == 2 && split->widget(0)->isVisible()
-              && split->widget(1)->isVisible() && split->sizes().at(0) > 0 && split->sizes().at(1) > 0,
-              "widening restores both layout and effects panes");
-    }
     }
     spectrum.hide();
     auto *profile = spectrum.findChild<QComboBox *>();
@@ -1241,7 +1223,7 @@ print('{"ok":true,"frames":1}', flush=True)
     settings.sync();
     check(settings.value("lighting/rotate_colors").toBool() && !settings.value("lighting/rotate_screen_colors").toBool(),
           "turning the sound effects does not turn the screen effects");
-    if (theme::experimentalEnabled()) {
+    {
         auto *screen = livePage->findChild<QCheckBox *>(QStringLiteral("rotateScreenColors"));
         check(screen && !screen->isChecked(), "both independent rotation controls are visible");
         screen->click();
@@ -1283,7 +1265,7 @@ print('{"ok":true,"frames":1}', flush=True)
     check(select->current() == "Audio reactive", "audio mode selected");
     check(saved() == "audio", "the running effect is remembered");
     check(audioAction->isChecked(), "tray marks the running effect");
-    if (theme::experimentalEnabled()) {
+    {
         auto *sound = livePage->findChild<QGroupBox *>("soundEffects")->findChild<QListWidget *>();
         auto *screen = livePage->findChild<QGroupBox *>("screenEffects")->findChild<QListWidget *>();
         parent.resize(1800, 900);

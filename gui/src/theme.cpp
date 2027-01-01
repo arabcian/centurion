@@ -48,7 +48,7 @@ struct Palette {
     //          OK   WARN DANGER DANGER_SOFT INFO PURPLE
     const char *c[19];
 };
-// Classic. The Experimental interface has palettes of its own under the same ids (studiopalettes.h).
+// For plain drawing. Rich drawing has palettes of its own under the same ids (studiopalettes.h).
 const Palette PALETTES[] = {
     {"graphite", "Graphite", {"#151c26", "#1f2834", "#252f3c", "#2c3644", "#333e4e", "#10161e", "#485567", "#2e3948",
         "#dfe2e6", "#b6bcc1", "#a7aeb9", "#9fbfd4", "#688da6", "#90c491", "#e3c072", "#eb9793", "#8c4a48", "#84b4d8", "#bba3e0"}},
@@ -206,7 +206,6 @@ qint64 g_lastLiveRefreshNanos = 0;
 quint64 g_tokenRevision = 0;  // counts setTokens(): the derived surfaces are worked out once per palette
 bool g_refreshing = false;
 bool g_restart = false;
-bool g_experimental = true;
 bool g_navColor = false;
 QString g_accent;  // "#rrggbb" laid over the palette's own accent; empty: none
 bool g_compact = false;
@@ -227,7 +226,7 @@ bool plasmaSession() {
 QStringList plasmaPalette(QStringList *sources = nullptr);
 
 std::span<const Palette> palettes() {
-    if (g_experimental && richGraphics()) return STUDIO_PALETTES;
+    if (richGraphics()) return STUDIO_PALETTES;
     return PALETTES;
 }
 } // namespace
@@ -323,18 +322,21 @@ QIcon themePreviewIcon(const QString &id) {
     return QIcon(preview);
 }
 
-bool experimentalEnabled() { return g_experimental; }
-
-// What this build draws unless CENTURION_GRAPHICS says otherwise.
-static constexpr bool RICH_BY_DEFAULT = true;
-
-bool richGraphics() {
-    static const bool rich = [] {
-        const QByteArray wanted = qgetenv("CENTURION_GRAPHICS").trimmed().toLower();
-        return wanted == "plain" ? false : wanted == "rich" ? true : RICH_BY_DEFAULT;
-    }();
-    return rich;
+bool savedRichGraphics() {
+    return settings().value(QStringLiteral("ui/graphics")).toString() != QLatin1String("plain");
 }
+bool saveRichGraphics(bool rich) {
+    auto s = settings(); s.setValue(QStringLiteral("ui/graphics"), rich ? QStringLiteral("rich") : QStringLiteral("plain"));
+    s.sync(); return s.status() == QSettings::NoError;
+}
+
+static bool graphicsAtStart() {
+    const QByteArray wanted = qgetenv("CENTURION_GRAPHICS").trimmed().toLower();
+    return wanted == "plain" ? false : wanted == "rich" ? true : savedRichGraphics();
+}
+// What is on the screen was drawn in one way: the choice is read by load(), at the latest when it is first asked for.
+static bool &drawnRich() { static bool rich = graphicsAtStart(); return rich; }
+bool richGraphics() { return drawnRich(); }
 
 static QColor between(const QColor &a, const QColor &b) {
     return QColor((a.red() + b.red()) / 2, (a.green() + b.green()) / 2, (a.blue() + b.blue()) / 2, (a.alpha() + b.alpha()) / 2);
@@ -376,22 +378,6 @@ QString flat(QString sheet) {
         from = m.capturedStart() + one.size();
     }
 }
-
-static bool readExperimentalChoice() {
-    const QByteArray overrideMode = qgetenv("CENTURION_UI").trimmed().toLower();
-    if (overrideMode == "classic") return false;
-    if (overrideMode == "experimental") return true;
-    return settings().value(QStringLiteral("ui/mode"), QStringLiteral("experimental")).toString()
-           != QLatin1String("classic");
-}
-
-bool saveUiMode(bool experimental) {
-    QSettings s = settings();
-    s.setValue(QStringLiteral("ui/mode"), experimental ? QStringLiteral("experimental") : QStringLiteral("classic"));
-    s.sync();
-    return s.status() == QSettings::NoError;
-}
-
 
 bool compactDensity() { return g_compact; }
 bool saveCompactDensity(bool compact) {
@@ -480,8 +466,8 @@ static bool setTokens(const QString &id, const QStringList &colors) {
 void load() {
     g_typography = typographyPreference();
     g_compact = settings().value(QStringLiteral("ui/compact_density"), false).toBool();
-    g_experimental = readExperimentalChoice();
-    g_navColor = settings().value(QStringLiteral("ui/nav_icon_colors"), g_experimental).toBool();
+    drawnRich() = graphicsAtStart();
+    g_navColor = settings().value(QStringLiteral("ui/nav_icon_colors"), true).toBool();
     const QString accent = settings().value(QStringLiteral("ui/accent")).toString();
     g_accent = validPaletteColor(accent) ? accent : QString();
     const QString want = settings().value(QStringLiteral("theme")).toString();
@@ -581,7 +567,7 @@ QString rgba(const char *hex, double alpha) {
 
 QString banner(const char *color, const QString &selector) {
     const QString body = QStringLiteral("background: %1; border: 1px solid %2; border-radius: %3px; color: %4;")
-                             .arg(rgba(color, 0.08), rgba(color, 0.34)).arg(experimentalEnabled() ? 10 : RADIUS - 1).arg(FG);
+                             .arg(rgba(color, 0.08), rgba(color, 0.34)).arg(10).arg(FG);
     return selector.isEmpty() ? body : selector + QStringLiteral(" { ") + body + QStringLiteral(" }");
 }
 
@@ -807,18 +793,9 @@ QStringList plasmaPalette(QStringList *sources) {
 }
 } // namespace
 
-int brandInset() {
-    // Same font the style sheet gives QLabel#appWordmark (family from the desktop).
-    QFont f = QApplication::font();
-    f.setPointSize(g_typography.points + 2);
-    f.setWeight(QFont::Bold);
-    return BRAND_X + BRAND_ICON + BRAND_GAP + QFontMetrics(f).horizontalAdvance(QStringLiteral("Centurion"))
-           + (experimentalEnabled() ? 118 : 22);
-}
-
 // Selectors (objectName / dynamic properties) are the contract with the tabs:
 // btnAccent, btnDanger, btnMini, terminal, miniSlider, box_<colour>,
-// role=muted/title/value, tone=muted/dim/warn/danger, mainTabs. Only the look behind them changes here.
+// role=muted/title/value, tone=muted/dim/warn/danger. Only the look behind them changes here.
 //
 // Grammar: the window is an instrument panel. A darker bezel carries the brand
 // and a recessed selector rail whose current key is lit; cards are machined
@@ -840,38 +817,12 @@ static QString withFaceCorners(QString sheet) {
 }
 
 static QString stylesheet() {
-    const bool studio = experimentalEnabled();
     QString s = QStringLiteral(R"QSS(
 QWidget { background: @BG0; color: @FG; font-size: @FONTpt; }
 /* Plain layout containers (exact class QWidget, not subclasses) take their
    parent's surface instead of punching a window-coloured hole into a card. */
 .QWidget { background: transparent; }
 QToolTip { background: @BG2; color: @FG; border: 1px solid @BORDER; border-left: 3px solid @ACCENT; border-radius: 7px; padding: 6px 10px; }
-
-/* ── header bezel: brand mark, then the page selector rail ── */
-QTabWidget#mainTabs { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @BEZEL_TOP, stop:1 @BEZEL_BOT); }
-QTabWidget#mainTabs::pane { border: none; border-top: 1px solid @BORDER;
-  background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @BG0, stop:0.55 @BG0, stop:1 @PAGE_BOT); top: 0; }
-QTabWidget#mainTabs::tab-bar { left: @BRANDWpx; }
-/* The rail: a recessed track (dark, shadowed top edge, lit bottom edge). */
-QTabWidget#mainTabs > QTabBar { background: @RAIL; border: 1px solid @BORDER_SOFT; border-top-color: @RAIL_SHADE;
-  border-bottom-color: @EDGE; border-radius: 13px; margin: 8px 0; }
-/* One weight for every state keeps the main rail width stable when the page changes. */
-QTabWidget#mainTabs > QTabBar::tab { background: @BG2; color: @FG; border: 1px solid @BORDER;
-  border-bottom: 3px solid @BORDER; border-radius: 9px; padding: 5px 15px; margin: 11px 1px 11px 0; font-weight: 600; }
-QTabWidget#mainTabs > QTabBar::tab:first { margin-left: 3px; }
-QTabWidget#mainTabs > QTabBar::tab:last { margin-right: 3px; }
-QTabWidget#mainTabs > QTabBar::tab:hover:!selected { background: @HILITE; border-color: @ACCENT_LINE; }
-/* The current page: a raised key with a lit amber edge. */
-QTabWidget#mainTabs > QTabBar::tab:selected { color: @ACCENT_HI;
-  background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @KEY_TOP, stop:1 @BG3);
-  border-color: @ACCENT_LINE; border-top-color: @EDGE; border-bottom-color: @ACCENT; }
-QTabWidget#mainTabs > QTabBar::tab:disabled { color: @MUTED; background: @BG1; border-color: @BORDER_SOFT; }
-QTabWidget#mainTabs > QTabBar::scroller { width: 48px; }
-QTabWidget#mainTabs > QTabBar QToolButton { background: @BG2; border: 1px solid @BORDER; border-radius: 7px; margin: 10px 2px; }
-QTabWidget#mainTabs > QTabBar QToolButton:hover { background: @BG3; border-color: @ACCENT_LINE; }
-QWidget#appMark { background: transparent; }
-QLabel#appWordmark { background: transparent; color: @FG; font-size: @BRANDPTpt; font-weight: 700; }
 
 /* ── Sub-tabs and standalone tab bars ── */
 QTabWidget::pane { border: none; border-top: 1px solid @BORDER_SOFT; background: transparent; top: -1px; }
@@ -1058,10 +1009,9 @@ QMenu::indicator { width: 12px; height: 12px; left: 6px; }
 QMenu::indicator:checked { image: url(:/theme/check.png); background: @ACCENT; border-radius: 3px; }
 QMenuBar { background: @BG0; } QMenuBar::item:selected { background: @BG3; }
 )QSS");
-    if (studio) {
-        // Plain containers let the window's backdrop through; only windows have a surface of their own.
-        s.replace(QStringLiteral("QWidget { background: @BG0;"), QStringLiteral("QWidget { background: transparent;"));
-        s += QStringLiteral(R"QSS(
+    // Plain containers let the window's backdrop through; only windows have a surface of their own.
+    s.replace(QStringLiteral("QWidget { background: @BG0;"), QStringLiteral("QWidget { background: transparent;"));
+    s += QStringLiteral(R"QSS(
 /* Experimental: three depths. The window paints a lit backdrop (shell.cpp); panels are glass standing on it;
    fields, tables and readings are wells cut into the glass. The accent marks the current page, the one
    primary action, switches that are on, and focus. Everything is centred or mirrored where it can be. */
@@ -1383,11 +1333,11 @@ QStackedWidget#tuneSlots QPushButton#segmentKey { padding: 0 9px; }
 QPushButton#segmentKey:checked:disabled { background: transparent; border-color: @RIM; }
 QToolButton#paintSwatch { background: @PIT; border: 1px solid @RIM; border-radius: 15px; padding: 0; }
 QToolButton#paintSwatch:hover, QToolButton#paintSwatch:focus { border-color: @ACCENT; }
-QToolButton#effectTile, QPushButton[tile="true"] { background: @WELL_FACE; color: @FG_DIM; border: 1px solid @BORDER_SOFT; border-radius: 13px; padding: 4px 6px; font-weight: 500; }
-QToolButton#effectTile:hover, QPushButton[tile="true"]:hover { color: @FG; border-color: @RIM; }
-QToolButton#effectTile:checked, QPushButton[tile="true"]:checked { background: @SEG_ON; color: @FG; border: 1px solid @ACCENT; font-weight: 600; }
-QToolButton#effectTile:focus, QPushButton[tile="true"]:focus { border-color: @ACCENT; }
-QToolButton#effectTile:disabled, QPushButton[tile="true"]:disabled { color: @MUTED; }
+QPushButton[tile="true"] { background: @WELL_FACE; color: @FG_DIM; border: 1px solid @BORDER_SOFT; border-radius: 13px; padding: 4px 6px; font-weight: 500; }
+QPushButton[tile="true"]:hover { color: @FG; border-color: @RIM; }
+QPushButton[tile="true"]:checked { background: @SEG_ON; color: @FG; border: 1px solid @ACCENT; font-weight: 600; }
+QPushButton[tile="true"]:focus { border-color: @ACCENT; }
+QPushButton[tile="true"]:disabled { color: @MUTED; }
 QToolButton#liveLetters, QToolButton#liveWasd, QToolButton#rrBackground, QToolButton[key="true"] { background: @KEY; color: @FG; border: 1px solid @RIM; border-top-color: @KEY_LIT; border-radius: 10px; padding: 5px 11px; }
 QToolButton#rrBackground { padding: 3px 20px 3px 6px; }
 QToolButton[key="true"]:hover, QToolButton#liveLetters:hover, QToolButton#liveWasd:hover, QToolButton#rrBackground:hover { border-color: @ACCENT; }
@@ -1437,15 +1387,13 @@ QScrollBar::handle:vertical, QScrollBar::handle:horizontal { background: @BORDER
 QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { background: @EDGE; }
 QStatusBar { background: @BG0; border-top: 1px solid @BORDER_SOFT; }
 )QSS");
-    }
     const QColor accent(QString::fromLatin1(ACCENT));
     // Dark foreground on pale accent, white foreground on deep accent.
     const QString onAccent = textOnAccent().name();
     const bool isLight = lightTheme();
     const QColor well(QString::fromLatin1(WELL));
     const QColor foreground(QString::fromLatin1(FG));
-    const QColor panel(studio ? (isLight ? mix(BG0, WELL, 0.55) : mix(BG1, BG2, 0.30))
-                              : QString::fromLatin1(BG1));
+    const QColor panel(isLight ? mix(BG0, WELL, 0.55) : mix(BG1, BG2, 0.30));
     const QColor button(mix(BG2, BG3, isLight ? 0.12 : 0.48));
     const auto gradient = [](const QString &top, const QString &bottom) {
         return QStringLiteral("qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %1, stop:1 %2)").arg(top, bottom);
@@ -1498,7 +1446,7 @@ QStatusBar { background: @BG0; border-top: 1px solid @BORDER_SOFT; }
         {"@PIT_EDGE", isLight ? rgba(BORDER, 0.9) : QStringLiteral("rgba(0, 0, 0, 0.42)")},
         {"@PIT", isLight ? rgba(WELL, 0.72) : QStringLiteral("rgba(0, 0, 0, 0.32)")},
         {"@RIM", isLight ? rgba(BORDER, 0.75) : wash(g.light, 0.15)},
-        {"@KEY_TOP", mix(BG3, BG4, 0.45)}, {"@KEY_LIT", wash(g.light, isLight ? 1.0 : 0.34)}, {"@KEY_HOT", lit(isLight ? 1.0 : g.key * 1.35, isLight ? 0.85 : g.key * 0.75)},
+        {"@KEY_LIT", wash(g.light, isLight ? 1.0 : 0.34)}, {"@KEY_HOT", lit(isLight ? 1.0 : g.key * 1.35, isLight ? 0.85 : g.key * 0.75)},
         {"@KEY", lit(isLight ? 0.95 : g.key, isLight ? 0.55 : g.key * 0.45)},
         {"@SEG_ON", isLight ? gradient(QStringLiteral("#ffffff"), rgba(BG0, 0.9)) : lit(g.key * 1.3, g.key * 0.6)},
         {"@SEG_RIM", isLight ? rgba(BORDER, 0.9) : wash(g.light, 0.20)}, {"@SEG_H", QString::number(segment)},
@@ -1510,8 +1458,7 @@ QStatusBar { background: @BG0; border-top: 1px solid @BORDER_SOFT; }
         {"@KNOB", isLight ? QStringLiteral("#ffffff") : QString::fromLatin1(FG)},
         // Surface gradients and edges follow the active palette in both interface modes.
         // Experimental cards on a dark palette carry a breath of the accent on their upper edge.
-        {"@PANEL_FACE", gradient(studio && !isLight ? mix(QColor(mix(panel, highlight, 0.05)), accent, 0.07)
-                                                    : mix(panel, highlight, isLight ? 0.34 : 0.035),
+        {"@PANEL_FACE", gradient(isLight ? mix(panel, highlight, 0.34) : mix(QColor(mix(panel, highlight, 0.05)), accent, 0.07),
                                  mix(panel, QColor(QString::fromLatin1(isLight ? BG2 : WELL)), 0.23))},
         {"@PANEL_SHADOW", isLight ? mix(BORDER, FG, 0.21) : mix(BORDER, WELL, 0.54)},
         {"@LIT_EDGE", isLight ? mix(BORDER, WELL, 0.52) : mix(BORDER, FG, 0.08)},
@@ -1536,17 +1483,16 @@ QStatusBar { background: @BG0; border-top: 1px solid @BORDER_SOFT; }
         {"@ACCENT_TOP", accent.lighter(125).name()}, {"@ACCENT_HI", isLight ? accent.darker(115).name() : accent.lighter(112).name()}, {"@ON_ACCENT", onAccent},
         // Derived surfaces (each palette's own hue): bezel and page floor below the window colour,
         // the rail and well shadows below that; edges are the border lifted towards the text colour.
-        {"@BEZEL_TOP", mix(BG1, BG0, 0.35)}, {"@BEZEL_BOT", mix(BG0, WELL, 0.55)}, {"@PAGE_BOT", mix(BG0, WELL, 0.65)},
-        {"@RAIL_SHADE", isLight ? mix(WELL, BORDER, 0.6) : mix(WELL, "#000000", 0.35)}, {"@RAIL", mix(WELL, BG0, 0.25)},
+        {"@BEZEL_BOT", mix(BG0, WELL, 0.55)},
+        {"@RAIL_SHADE", isLight ? mix(WELL, BORDER, 0.6) : mix(WELL, "#000000", 0.35)},
         {"@ROW_ALT", mix(WELL, BG1, 0.6)},
         {"@EDGE", mix(BORDER, FG, 0.13)},
-        {"@BRANDW", QString::number(brandInset())}, {"@BRANDPT", QString::number(FONT_PT + 2)},
         {"@FG_DIM", FG_DIM}, {"@BORDER", BORDER}, {"@ACCENT", ACCENT}, {"@DANGER", DANGER},
         {"@MUTED", MUTED}, {"@PURPLE", PURPLE}, {"@RYZEN", RYZEN}, {"@INFO", INFO}, {"@WARN", WARN}, {"@WELL", WELL}, {"@OK", OK},
         {"@BG0", BG0}, {"@BG1", BG1}, {"@BG2", BG2}, {"@BG3", BG3}, {"@BG4", BG4}, {"@FG", FG},
         {"@FONT", QString::number(FONT_PT)}, {"@RAD", QString::number(RADIUS)}};
     for (const auto &[k, v] : toks) s.replace(QString::fromLatin1(k), v);
-    if (studio) s = withFaceCorners(s);
+    s = withFaceCorners(s);
     // The marks are pictures drawn for dark palettes. Light surfaces take the darker chevrons (and the light ones
     // for "off"); a deep accent takes the light check mark.
     if (isLight) {
@@ -1653,21 +1599,20 @@ public:
     using QProxyStyle::QProxyStyle;
     int pixelMetric(PixelMetric m, const QStyleOption *o = nullptr, const QWidget *w = nullptr) const override {
         // A dialog stands on the lit backdrop, without a frame of its own: its parts keep the distance cards keep.
-        if (g_experimental && !g_compact && qobject_cast<const QDialog *>(w)) {
+        if (!g_compact && qobject_cast<const QDialog *>(w)) {
             if (m == PM_LayoutHorizontalSpacing || m == PM_LayoutVerticalSpacing) return GAP_S;
             if (m == PM_LayoutLeftMargin || m == PM_LayoutTopMargin || m == PM_LayoutRightMargin || m == PM_LayoutBottomMargin) return GAP_L;
         }
         if (m == PM_LayoutHorizontalSpacing || m == PM_LayoutVerticalSpacing) return g_compact ? 2 : 4;
         // Experimental cards: the style sheet's padding is the whole inset. Without this the
         // default child margin (9 px) was added on top of it, inside every card.
-        if (g_experimental && w && (m == PM_LayoutLeftMargin || m == PM_LayoutTopMargin ||
+        if (w && (m == PM_LayoutLeftMargin || m == PM_LayoutTopMargin ||
                                     m == PM_LayoutRightMargin || m == PM_LayoutBottomMargin) && w->inherits("QGroupBox"))
             return 0;
         return QProxyStyle::pixelMetric(m, o, w);
     }
     void polish(QWidget *w) override {
         QProxyStyle::polish(w);
-        if (!g_experimental) return;
         if (auto *card = qobject_cast<QGroupBox *>(w); card && !card->findChild<QWidget *>(QStringLiteral("cardTitle"), Qt::FindDirectChildrenOnly))
             new CardTitle(card);
         dressDialog(w);
@@ -1702,7 +1647,7 @@ public:
             }
             return icon;
         };
-        if (g_experimental) switch (which) {
+        switch (which) {
         case SP_MessageBoxInformation: return tile("note", INFO);
         case SP_MessageBoxQuestion: return tile("question", ACCENT);
         case SP_MessageBoxWarning: return tile("notice", WARN);
@@ -1735,7 +1680,7 @@ void applyBase(QApplication &app) {
         if (validFontName(chosen)) g_numericFamily = chosen;
     }
     // The display faces ship with the program (data/fonts). A family chosen in the preferences is used everywhere.
-    if (g_experimental && richGraphics() && g_displayFamily.isEmpty()) {
+    if (richGraphics() && g_displayFamily.isEmpty()) {
         const auto family = [](const char *file) {
             const int id = QFile::exists(QString::fromLatin1(file)) ? QFontDatabase::addApplicationFont(QString::fromLatin1(file)) : -1;
             return id < 0 ? QString() : QFontDatabase::applicationFontFamilies(id).value(0);
@@ -1746,7 +1691,7 @@ void applyBase(QApplication &app) {
     if (!g_typography.family.isEmpty()) g_displayFamily.clear();
     app.setPalette(palette());
     static QPointer<PanelFaces> faces;
-    if (g_experimental && !faces) app.installEventFilter(faces = new PanelFaces(&app));
+    if (!faces) app.installEventFilter(faces = new PanelFaces(&app));
     watchPlasma(app);  // in the tray the sheet can come much later
 }
 

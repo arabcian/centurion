@@ -4,7 +4,6 @@
 #include "../src/ryzenverification.h"
 #include <QApplication>
 #include <QCheckBox>
-#include <QComboBox>
 #include <QJsonArray>
 #include <QLabel>
 #include <QMessageBox>
@@ -112,6 +111,7 @@ int main(int argc, char **argv) {
     auto *editor = new RyzenAdvanced(
         tabs, layout, "23",
         [&](QJsonObject req, RyzenAdvanced::Reply reply) {
+            if (req["op"] == "curve_capabilities") return reply({{"ok", true}}, {});
             calls << req;
             pending = reply;
         },
@@ -130,37 +130,40 @@ int main(int argc, char **argv) {
     CHECK(calls.isEmpty());
     tabs->setCurrentIndex(1);
     app.processEvents();
-    CHECK(calls.size() == 1 && feature() == "shaper");
-    auto *combo = host.findChild<QComboBox *>("advancedCurve");
-    CHECK(combo && combo->count() == 2);
+    CHECK(calls.size() == 1 && feature() == "limits");
     QJsonArray matrix;
     for (int i = 0; i < 5; ++i) matrix.append(QJsonArray{-1, -2, -3});
     auto shaper = row("shaper", 0);
     shaper["live"] = QJsonObject{{"shaper", matrix}};
-    answer(shaper);
-    auto *point = host.findChild<QSpinBox *>("shaper14");
-    CHECK(point && point->isEnabled() && point->value() == -3);
-    CHECK(editor->targets().isEmpty());
-    point->setValue(-4);
-    CHECK(editor->targets()["shaper"].toArray()[4].toArray()[2].toInt() == -4);
-    CHECK(!editor->includeOffsets());
-    combo->setCurrentIndex(1);
-    Q_EMIT combo->activated(1);
-    app.processEvents();
-    CHECK(calls.size() == 2 && feature() == "igpu");
-    answer(row("igpu", -2));
-    CHECK(host.findChild<QSpinBox *>("igpu0")->value() == -2);
-    CHECK(calls.size() == 2);
-    tabs->setCurrentIndex(2);
-    app.processEvents();
-    CHECK(calls.size() == 3 && feature() == "limits");
     QJsonObject limits{{"ok", true},
                        {"mode", "balanced"},
                        {"rows", QJsonObject{{"ppt", row("ppt", 90)},
                                             {"tdc", row("tdc", 80)},
                                             {"edc", row("edc", 100)},
                                             {"scalar", QJsonObject{{"ok", false}, {"error", "unsupported"}}}}}};
-    answer(limits);
+    // The page reads the limits, the iGPU and Curve Shaper in turn.
+    const auto answerPage = [&](QJsonObject first, const QString &mode, QJsonObject third) {
+        app.processEvents();
+        if (feature() != "limits") return false;
+        answer(first);
+        if (feature() != "igpu") return false;
+        auto gpu = row("igpu", -2);
+        gpu["mode"] = mode;
+        answer(gpu);
+        if (feature() != "shaper") return false;
+        third["mode"] = mode;
+        answer(third);
+        return !pending;
+    };
+    CHECK(answerPage(limits, "balanced", shaper));
+    CHECK(calls.size() == 3);
+    auto *point = host.findChild<QSpinBox *>("shaper14");
+    CHECK(point && point->isEnabled() && point->value() == -3);
+    CHECK(editor->targets().isEmpty());
+    point->setValue(-4);
+    CHECK(editor->targets()["shaper"].toArray()[4].toArray()[2].toInt() == -4);
+    CHECK(!editor->includeOffsets());
+    CHECK(host.findChild<QSpinBox *>("igpu0")->value() == -2);
     auto *ppt = host.findChild<QSpinBox *>("ppt0");
     CHECK(!host.findChild<QSpinBox *>("stapm0"));
     CHECK(ppt->isEnabled() && ppt->value() == 90);
@@ -172,7 +175,7 @@ int main(int argc, char **argv) {
     auto *read = host.findChild<QPushButton *>("readAdvancedLive");
     read->click();
     CHECK(calls.size() == 4);
-    answer(limits);
+    CHECK(answerPage(limits, "balanced", shaper));
     CHECK(ppt->value() == 88 && editor->targets() == saved);
     auto *test = host.findChild<QPushButton *>("btnAccent");
     CHECK(test->isEnabled());
@@ -184,7 +187,7 @@ int main(int argc, char **argv) {
     };
     confirm();
     test->click();
-    CHECK(calls.size() == 5 && calls.last()["op"] == "advanced_trial");
+    CHECK(calls.size() == 7 && calls.last()["op"] == "advanced_trial");
     CHECK(calls.last()["params"].toObject()["target"].toObject() == saved);
     CHECK(calls.last()["params"].toObject()["expected"].toObject()["ppt"] == 90);
     CHECK(editor->active());
@@ -200,7 +203,7 @@ int main(int argc, char **argv) {
     CHECK(calls.last()["op"] == "trial_revert");
     answer({{"ok", true}, {"state", "original"}});
     CHECK(!editor->active() && feature() == "limits");
-    answer(limits);
+    CHECK(answerPage(limits, "balanced", shaper));
     actualMode = "custom"; editor->setMode(actualMode);
     auto custom = limits;
     custom["mode"] = "custom";
@@ -208,8 +211,8 @@ int main(int argc, char **argv) {
     rows["scalar"] = row("scalar", 2);
     rows["fmax"] = row("fmax", 5100);
     custom["rows"] = rows;
-    answer(custom);
-    CHECK(!test->isEnabled() && !ppt->isEnabled() && editor->targets() == saved);
+    CHECK(answerPage(custom, "custom", shaper));
+    CHECK(test->isEnabled() && !ppt->isEnabled() && point->isEnabled() && editor->targets() == saved);
     auto *note = host.findChild<QLabel *>("ryzenCustomPolicy");
     CHECK(note && note->isVisible() && note->text().contains("FW Attributes"));
     auto *tctl = host.findChild<QSpinBox *>("tctl0");
@@ -217,7 +220,7 @@ int main(int argc, char **argv) {
     rows["tctl"] = row("tctl", 90);
     custom["rows"] = rows;
     read->click();
-    answer(custom);
+    CHECK(answerPage(custom, "custom", shaper));
     CHECK(!tctl->isEnabled() && tctl->value() == 90);
     CHECK(!host.findChild<QCheckBox *>("include_tctl")->isEnabled());
     for (const auto *key : {"tdc0", "edc0", "scalar0", "fmax0"}) CHECK(host.findChild<QSpinBox *>(key)->isEnabled());
@@ -247,28 +250,15 @@ int main(int argc, char **argv) {
     CHECK(calls.last()["op"] == "trial_revert");
     answer({{"ok", true}, {"state", "original"}});
     CHECK(!editor->active() && editor->targets() == mixed);
-    answer(custom);
-    tabs->setCurrentIndex(1);
-    auto customGpu = row("igpu", -2);
-    customGpu["mode"] = "custom";
-    answer(customGpu);
-    CHECK(host.findChild<QSpinBox *>("igpu0")->isEnabled());
-    combo->setCurrentIndex(0);
-    Q_EMIT combo->activated(0);
-    auto customShaper = shaper;
-    customShaper["mode"] = "custom";
-    answer(customShaper);
-    CHECK(point->isEnabled() && note->isVisible());
-    combo->setCurrentIndex(1);
-    tabs->setCurrentIndex(2);
-    answer(custom);
+    CHECK(answerPage(custom, "custom", shaper));
+    CHECK(host.findChild<QSpinBox *>("igpu0")->isEnabled() && point->isEnabled() && note->isVisible());
     editor->load(saved, false);
     actualMode = "balanced"; editor->setMode(actualMode);
     app.processEvents(); // let the obsolete request start before changing mode
     actualMode = "custom"; editor->setMode(actualMode);
     answer(limits);
     CHECK(!ppt->isEnabled());
-    answer(custom);
+    CHECK(answerPage(custom, "custom", shaper));
     editor->load({}, false);
     CHECK(editor->includeOffsets() && editor->targets().isEmpty());
     editor->load(saved, true);
@@ -276,11 +266,8 @@ int main(int argc, char **argv) {
     actualMode = "balanced"; editor->setMode(actualMode);
     answer(limits);
     CHECK(!note->isVisible());
-    CHECK(!test->isEnabled()); // Shaper still needs a fresh snapshot in this mode.
-    tabs->setCurrentIndex(1);
     answer(row("igpu", -2));
-    combo->setCurrentIndex(0);
-    Q_EMIT combo->activated(0);
+    CHECK(!test->isEnabled()); // Shaper still needs a fresh snapshot in this mode.
     answer(shaper);
     CHECK(test->isEnabled() && point->value() == -4);
     // A separate, explicit opt-in is necessary to let scenes replay the group.
@@ -302,28 +289,27 @@ int main(int argc, char **argv) {
     CHECK(calls.last()["params"].toObject()["approve_preset"] == true);
     CHECK(calls.last()["params"].toObject()["trial"] == "two");
     answer({{"ok", true}, {"kept", true}});
-    CHECK(!editor->active() && feature() == "shaper");
-    answer(shaper);
+    CHECK(!editor->active());
+    CHECK(answerPage(limits, "balanced", shaper));
     auto malformed = shaper;
     malformed["live"] = QJsonObject{{"shaper", QJsonArray{1, 2}}};
     read->click();
-    answer(malformed);
+    CHECK(answerPage(limits, "balanced", malformed));
     CHECK(!test->isEnabled() && !point->isEnabled() && editor->targets() == saved);
     // A read discarded after a mode change on a hidden page must not leave "Reading…" behind.
     read->click();
     host.hide();
     actualMode = "custom"; editor->setMode(actualMode);
-    answer(shaper);
+    answer(limits);
     for (auto *l : host.findChildren<QLabel *>()) CHECK(!l->text().startsWith("Reading live values"));
-    // Reopening with a remembered limits tab must repopulate without a tab change.
-    tabs->setCurrentIndex(2);
+    // Reopening with a remembered page must repopulate without a tab change.
     const int hiddenCount = calls.size();
     app.processEvents();
     CHECK(calls.size() == hiddenCount);
     host.show();
     app.processEvents();
     CHECK(calls.size() == hiddenCount + 1 && feature() == "limits");
-    answer(custom);
+    CHECK(answerPage(custom, "custom", shaper));
     CHECK(!ppt->isEnabled());
     host.hide();
     // Simulate a change without a watcher notification, as with a delayed Fn+Q event.
@@ -337,15 +323,15 @@ int main(int argc, char **argv) {
     editor->retryPending();
     app.processEvents();
     CHECK(calls.size() == beforeReturn + 1 && feature() == "limits");
-    answer(limits);
+    CHECK(answerPage(limits, "balanced", shaper));
     CHECK(ppt->isEnabled() && ppt->value() == 88 && editor->targets() == saved);
-    CHECK(calls.size() == beforeReturn + 1);
+    CHECK(calls.size() == beforeReturn + 3);
     const int beforeScene = calls.size();
     editor->contextChanged();
     editor->contextChanged();
     app.processEvents();
     CHECK(calls.size() == beforeScene + 1 && feature() == "limits");
-    answer(limits);
+    CHECK(answerPage(limits, "balanced", shaper));
     host.hide();
     QWidget dragon;
     auto *outer = new QVBoxLayout(&dragon);
@@ -355,6 +341,7 @@ int main(int argc, char **argv) {
     auto *mobile = new RyzenAdvanced(
         pages, outer, "20",
         [&](QJsonObject req, RyzenAdvanced::Reply reply) {
+            if (req["op"] == "curve_capabilities") return reply({{"ok", true}}, {});
             calls << req;
             pending = reply;
         },
@@ -363,14 +350,15 @@ int main(int argc, char **argv) {
     dragon.show();
     pages->setCurrentIndex(1);
     app.processEvents();
-    CHECK(feature() == "igpu" && dragon.findChild<QComboBox *>("advancedCurve")->count() == 1);
-    answer(row("igpu", 0));
-    pages->setCurrentIndex(2);
+    CHECK(feature() == "limits" && !dragon.findChild<QSpinBox *>("shaper0"));
     auto powerRows = limits["rows"].toObject();
     powerRows["stapm"] = row("stapm", 60);
     powerRows["slow"] = row("slow", 70);
     limits["rows"] = powerRows;
     answer(limits);
+    CHECK(feature() == "igpu");
+    answer(row("igpu", 0));
+    CHECK(!pending);
     CHECK(dragon.findChild<QSpinBox *>("stapm0")->value() == 60);
     CHECK(dragon.findChild<QSpinBox *>("slow0")->value() == 70);
     CHECK(!dragon.findChild<QSpinBox *>("fast0"));
@@ -395,8 +383,9 @@ int main(int argc, char **argv) {
     app.processEvents();
     CHECK(!mobile->active() && feature() == "limits");
     answer(limits);
+    answer(row("igpu", 0));
     CHECK(dragon.findChild<QSpinBox *>("ppt0")->isEnabled());
-    // Experimental UI: one page reads the limits, the iGPU and Curve Shaper in turn.
+    // The report, the layout and a processor that refuses Curve Shaper.
     dragon.hide();
     QWidget one;
     auto *oneLayout = new QVBoxLayout(&one);
@@ -416,7 +405,7 @@ int main(int argc, char **argv) {
             calls << req;
             pending = reply;
         },
-        [&] { return other; }, [] { return quint64(42); }, {}, true);
+        [&] { return other; }, [] { return quint64(42); });
     CHECK(onePages->count() == 2);
     merged->setMode("balanced");
     one.show();
@@ -435,7 +424,7 @@ int main(int argc, char **argv) {
     // The capabilities report is open with the page and read once; the ACPI ranges open above it.
     auto *report = one.findChild<QTreeWidget *>("cpuCapabilitiesTree"), *ranges = one.findChild<QTreeWidget *>("acpiAodTree");
     CHECK(report && report->isVisible() && report->topLevelItemCount() > 0 && reports == 1);
-    CHECK(ranges && !ranges->isVisible() && !one.findChild<QPushButton *>("readCpuCapabilities"));
+    CHECK(ranges && !ranges->isVisible());
     auto *aod = one.findChild<QPushButton *>("readAcpiAodRanges");
     aod->click();
     CHECK(calls.last()["op"] == "aod_inventory");
@@ -451,7 +440,7 @@ int main(int argc, char **argv) {
     one.resize(one.width(), one.height() + 300);
     app.processEvents();
     CHECK(all15->mapTo(&one, QPoint()).y() == tables && report->height() >= tall + 250);
-    // One trial over both former pages.
+    // One trial over limits and iGPU.
     merged->load({{"ppt", 88}, {"igpu", -3}}, false);
     confirm();
     one.findChild<QPushButton *>("btnAccent")->click();

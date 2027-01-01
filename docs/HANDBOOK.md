@@ -7,7 +7,7 @@ A short, task-by-task guide. For what each feature is, see the
 **Golden rules**
 
 1. Change one thing at a time, test, then save it as a profile.
-2. Everything has an undo: *Restore originals*, *Reset*, *Factory reset*, *↺ Return to boot-guard defaults*.
+2. Everything has an undo: *Undo last change*, *Back to stock*, *Reset*, *Factory reset*.
 3. Firmware-level changes (BIOS memory timings, BIOS CPU OC, GPU MUX) ask for the admin password — read the warning first.
 
 ---
@@ -16,7 +16,7 @@ A short, task-by-task guide. For what each feature is, see the
 
 1. Install ([README → Install](../README.md#install)), log out and in once.
 2. Start the app from the menu. It sits in the **tray**; closing the window hides it, *Quit* in the tray menu exits.
-3. The first time the window opens, the **setup wizard** walks through the rest; every step can be skipped, and Home → Hardware & Firmware → *Setup wizard…* opens it again (Home → Hardware in Classic).
+3. The first time the window opens, the **setup wizard** walks through the rest; every step can be skipped, and Home → Hardware & Firmware → *Setup wizard…* opens it again.
    - *Your machine* — model, support status, the interfaces found.
    - *Boot services* — tick the ones you want (`centurion-boot-guard` first — it protects the rest) and run the command it shows (root, so the wizard does not run it itself):
      ```sh
@@ -39,7 +39,9 @@ A short, task-by-task guide. For what each feature is, see the
 | Tray icon | Click: show / hide the window. Right-click menu: Scene, Power Profile, CPU Curve, GPU Curve, Optimizations, Keyboard Lighting, Fans, Show/Hide, Quit |
 | Second launch | Just shows the running window |
 
-The new interface calls Home **Overview** and shows most tabs as icons; point at one for its name. This handbook says Home for both.
+Home is called **Overview** in the window, and most tabs are icons; point at one for its name. This handbook says Home.
+
+**Home → Preferences → Drawing** chooses how the pages are painted: *Rich* (the default: light, gradients, glass and animation) or *Plain* (flat colours). Pages and settings are the same in both. Centurion restarts to change it.
 
 Use the tray for daily switching; use the tabs when you tune.
 
@@ -52,7 +54,7 @@ Use the tray for daily switching; use the tabs when you tune.
   - **What's new…** (Hardware box) shows the improvements of the last week. The *Important* box above them says what to do after an update: what waits for approval now, a longer PIN, paused boot presets. It opens by itself at each start until *Don't show again* is ticked for that version.
   - **Boot logo…** (Hardware box, only where the firmware supports it) puts your own picture at power-on. Pick any image; it is fitted to the screen on black and saved on the EFI partition (admin password; shows from the next boot). *Restore Lenovo logo* undoes it.
   - **iGPU-only mode** unloads the NVIDIA driver. If the dGPU does not return, press **Bring NVIDIA back**.
-- **Fans** — per fan: *Auto*, *Max*, or set a value and press *Set*. **Turbo fan** = EC full speed. **Fan curve…** edits the table used in Custom mode (AC power); new interface: ready-made and saved curves, *Quieter* / *Cooler*, undo, and arrow keys (← → step, ↑ ↓ level, Page Up / Down the whole curve). **Assistant…** sets the firmware's CPU limit (85–100 °C, `cpu_temp`) and GPU limit (`gpu_temp`, the firmware's own range) — the chip throttles there instead of running hotter — and proposes a table for a noise preset, shaped on the firmware's temperature steps. Presets are built into the program; to use your own, copy `fan-presets.json.example` from the program's root folder to `~/.config/centurion/fan-presets.json`, edit it and reopen the assistant: each has a `name`, the fan `level` at the CPU limit (1–10), the CPU limits it offers (`cpu_min`–`cpu_max`) and `ramp_from` (a temperature step, 0–9 as in the editor; steps up to it stay at level 1) — or, instead of `level` / `ramp_from`, its own `curve`: 10 levels, one per temperature step as in the editor (never going down, last three at least 3 / 5 / 7). Stock presets: Quiet / Balanced / Performance / Max, each with its own `curve`, CPU 85–89 / 92 / 95 / 100 °C. An invalid file (including an old `ramp_from` in °C) is reported and the stock presets are used. The limits are set when the proposal goes into the editor (Custom profile) — press *Apply* there to keep the curve.
+- **Fans** — per fan: *Auto*, *Max*, or set a value and press *Set*. **Turbo fan** = EC full speed. **Fan curve…** edits the table used in Custom mode (AC power): ready-made and saved curves, *Quieter* / *Cooler*, undo, and arrow keys (← → step, ↑ ↓ level, Page Up / Down the whole curve). **Assistant…** sets the firmware's CPU limit (85–100 °C, `cpu_temp`) and GPU limit (`gpu_temp`, the firmware's own range) — the chip throttles there instead of running hotter — and proposes a table for a noise preset, shaped on the firmware's temperature steps. Presets are built into the program; to use your own, copy `fan-presets.json.example` from the program's root folder to `~/.config/centurion/fan-presets.json`, edit it and reopen the assistant: each has a `name`, the fan `level` at the CPU limit (1–10), the CPU limits it offers (`cpu_min`–`cpu_max`) and `ramp_from` (a temperature step, 0–9 as in the editor; steps up to it stay at level 1) — or, instead of `level` / `ramp_from`, its own `curve`: 10 levels, one per temperature step as in the editor (never going down, last three at least 3 / 5 / 7). Stock presets: Quiet / Balanced / Performance / Max, each with its own `curve`, CPU 85–89 / 92 / 95 / 100 °C. An invalid file (including an old `ramp_from` in °C) is reported and the stock presets are used. The limits are set when the proposal goes into the editor (Custom profile) — press *Apply* there to keep the curve.
   - **When the session ends** (logout, shutdown, or a signal that ends Centurion) a fixed fan speed goes back to *Auto*, because nothing watches the temperature any more. This waits at most 5 seconds for the firmware. Fans at *Max* stay as they are, and *Quit* asks first. After a crash or `kill -9` a small watch process returns the fixed fans to *Auto*. If it dies at the same moment (the system kills the whole process group, or Centurion warned that the fan crash guard is not running), open Centurion again and choose *Auto*, or run `centurion-safe-mode`.
 - **Memory timings** — *Reload* reads live timings; *Edit timings…* → *Write to BIOS* (admin password; applies next boot; *Restore previous…* undoes it). Wrong timings can stop the laptop from booting — change small steps only.
 - **Boot guard box** — appears when a crashed boot paused presets. Fix the cause (usually an undervolt that is too deep), then *Resume boot presets* / *Resume login scene*.
@@ -63,7 +65,7 @@ A scene is a **name for a whole setup**. It stores power profile, firmware limit
 
 **Make one:** Scenes → *New…* → *Capture current* (copies firmware limits and the fan table) → pick profiles per component → *Save*. *Apply* tests it.
 
-**The scene panel** shows each scene as its picture and name; point at one for what it sets. Corner badges: lightning = the scene for AC, battery = the scene for battery, padlock = locked. Drag to reorder. *Scene options… → Card* picks the picture and its colour: one of eight tones, or your own colour, which is used exactly as it is (Classic: untick *Use exactly this color* for the nearest tone).
+**The scene panel** shows each scene as its picture and name; point at one for what it sets. Corner badges: lightning = the scene for AC, battery = the scene for battery, padlock = locked. Drag to reorder. *Scene options… → Card* picks the picture and its colour: one of eight tones, or your own colour, which is used exactly as it is.
 
 **Automatic switching:** tick *Switch scenes with the power source*, choose a scene for AC and for battery. The tray has *Pause scenes* — while paused nothing is written automatically, even on plug / unplug.
 
@@ -93,7 +95,7 @@ A scene is a **name for a whole setup**. It stores power profile, firmware limit
 Needs **Custom** profile for most limits.
 
 - **CPU PL1 / PL2 / PL3** — sustained / short boost / peak power. Raise in small steps; watch temperature in Home.
-- **CPU PL1 tau** (*PL1 time window* in the new interface, last row of the CPU box) — how long the CPU may stay above PL1. It can be set where the BIOS lists its values (on the Legion Pro 5 16IRX8: 13 steps from 20 to 160 s), and only to those. This has not been tried on a laptop yet. On AMD the firmware may store the value without using it: in the ACPI tables of the Legion Pro 7 16AFR10H nothing passes it on. Without a list the row is read-only.
+- **CPU PL1 tau** (*PL1 time window*, last row of the CPU box) — how long the CPU may stay above PL1. It can be set where the BIOS lists its values (on the Legion Pro 5 16IRX8: 13 steps from 20 to 160 s), and only to those. This has not been tried on a laptop yet. On AMD the firmware may store the value without using it: in the ACPI tables of the Legion Pro 7 16AFR10H nothing passes it on. Without a list the row is read-only.
 - **CPU and GPU temperature limits** — from the kernel where it has them, otherwise through Lenovo WMI if the BIOS lists a writable range. Range and default come from the BIOS.
 - **Temperature target** — where the CPU starts to throttle.
 - **Legion Pro 5 16IRX8 (82WK) with BIOS KWCN47WW or KWCN54WW** — also the CPU limit for CPU and GPU loaded together (*cross loading*) and the extra total power. Range and default come from the BIOS. The extra total power needs the full-power adapter. The CPU temperature limit is the same register as *TCC offset* in Optimizations and in Undervolt: set it in one place, the last write counts. Mapped from the BIOS and not tried on a laptop yet.
@@ -113,7 +115,7 @@ Needs **Custom** profile for most limits.
 - **All-core:** enter an offset (negative = undervolt) → *Apply All-Core*.
 - **Per-core:** enter offsets per core (CPPC-ranked, one column per CCD) → *Apply Per-Core*. Each CCD's *Fill* sets every enabled core of that CCD to one value; *Clear* empties the fields. A slot that is empty, disabled or on a CCD hidden by *CCD0 only* is not sent and its offset returns to 0. With a parked CCD, per-core offsets cannot be applied.
 - **CO Search…** (experimental) looks for the offsets itself: all cores together or one core at a time, going more negative until a test fails, then a 30-minute check of the whole set. It runs on AC power only, can take hours, and the machine may freeze or restart on the way; save your work first. After a restart it goes on from its journal and never tries the value that crashed on that core again. The curve goes back to stock afterwards and the result is saved as a profile, not applied. Passing is not proof of long-term stability.
-- **Curve Shaper / PBO** (Classic: two pages, *Curve Shaper / iGPU* and *PBO / DPTC*) changes the curve per frequency and temperature range, the iGPU offset and the power limits, only on supported mobile Ryzen HX chips. *Test selected for 30 s* tries the ticked values and takes them back. Read [RYZEN_TRIALS.md](RYZEN_TRIALS.md) first.
+- **Curve Shaper / PBO** changes the curve per frequency and temperature range, the iGPU offset and the power limits, only on supported mobile Ryzen HX chips. *Test selected for 30 s* tries the ticked values and takes them back. Read [RYZEN_TRIALS.md](RYZEN_TRIALS.md) first.
 - **SMU Telemetry** and **Raw PM Table** show what the processor reports about power, limits, voltages, clocks and cores. They only read, and need the `ryzen_smu` driver and a PM table that Centurion knows.
 - *Save* a profile (if the all-core and per-core offsets differ, choose which one it stores); the tray *CPU Curve* menu applies it. *Reset Curve Optimizer* clears all offsets.
 - Crash or reboot after applying → lower the offsets (e.g. −5 steps).
@@ -126,12 +128,12 @@ Change values → *Apply*. It is a **trial**: unless you press **Keep** within 2
 
 ## 7. Optimizations
 
-The new interface has four views: **Settings**, **Autotune**, **Presets** and **History**. The Classic look keeps its own controls, described where they differ.
+The page has four views: **Settings**, **Autotune**, **Presets** and **History**.
 
 ### 7.1 Settings and presets
 **Change something:** *Settings* → pick a group at the left → change a value. It waits; nothing is written before **Apply**. *Essential* shows what most people need, *Changed* what waits or differs from stock, *All* everything this computer offers. A press on a name opens its panel at the right: what it does, the value now, stock, range and risk. *Discard* drops what waits.
 
-**Finding the way back:** the arrows at both sides of **Apply** (Classic: *Apply checked*) go back to the page, group or preset you came from, and forward again, also to another page of Centurion (*Alt+Left*, *Alt+Right*). They only show pages: what waits stays, and nothing is written.
+**Finding the way back:** the arrows at both sides of **Apply** go back to the page, group or preset you came from, and forward again, also to another page of Centurion (*Alt+Left*, *Alt+Right*). They only show pages: what waits stays, and nothing is written.
 
 **Risky settings.** Every setting has a risk level: low, medium, high or critical. Low and medium ones are written at once and stay. High and critical ones are asked for first, each with what can happen, and a critical one needs its own tick (*I want to try this one*), else it is left out. They are tried for **20 seconds**: press **Keep** if sound, picture and mouse are fine, or *Take back now*. Without an answer the old values return; the harmless ones stay. A trial shows only what goes wrong at once, not what happens in sleep or under long load.
 
@@ -143,13 +145,9 @@ The new interface has four views: **Settings**, **Autotune**, **Presets** and **
 
 **Presets:** *Save as preset…* keeps what you have. In *Presets*, pick one and apply it: the system then is exactly that preset, and other changes go back to stock. *Use for games* and *Write at boot* are there too.
 
-**Classic:** choose a preset → **Load** → review the checked rows → **Apply checked**.
-Loading a preset (or an autotune result) checks **every** row: the preset's own values, and every row it leaves out at the
-value `centurion-boot-guard` captured at boot. Applying a preset therefore also puts back whatever an earlier preset or a
-manual change left behind, and a preset you save holds the whole state. (Rows the snapshot does not cover take their live
-value while Centurion has not changed them; the status line says how many rows came from where.)
-**Save as…** keeps your own preset. **Restore originals** undoes everything applied this session.
-**↺ Return to boot-guard defaults** pauses Scenes and rewrites all knobs to the values captured at boot — use it as a clean baseline.
+Applying a preset also puts back whatever an earlier preset or a manual change left behind: what the preset does not name goes back to
+the value `centurion-boot-guard` captured at boot.
+**Back to stock → Write every setting as it was at boot…** pauses Scenes and rewrites every setting to those values. Use it as a clean baseline.
 
 **[Approved]** in front of a preset means root keeps an approved copy that scenes, the tray and game launches apply while the window is locked.
 At every start Centurion checks those copies (`tune-helper` `preset_check`, read-only, no password). When an update makes this
@@ -168,12 +166,12 @@ Rows are grouped: **CPU · Memory · Scheduler · Storage · Network · Devices 
 
 **Weights and thresholds…** shifts the priorities (latency, throughput, power, footprint, stability), sets how much a change must gain, and switches estimates off.
 
-Classic: **⚙ Autotune** → goal → review the rows (every row is checked, changed ones are bold) → **Apply checked**. A guard rolls memory settings back if the system stalls. How a value is chosen: [AUTOTUNE.md](AUTOTUNE.md).
+A guard rolls memory settings back if the system stalls. How a value is chosen: [AUTOTUNE.md](AUTOTUNE.md).
 
 ### 7.3 Calibration (teach the program your machine)
 Optional, improves Autotune. 15 minutes, do not use the PC meanwhile.
 ```sh
-# Pause Scenes, press "↺ Return to boot-guard defaults" (or reboot), then:
+# Pause Scenes, choose Back to stock → "Write every setting as it was at boot…" (or reboot), then:
 sudo centurion-calibrate --budget 15
 centurion-calibrate --show        # what was learned
 ```
@@ -515,8 +513,8 @@ centurion-display audio microphone mute on
 
 Go down the list until it is fixed:
 
-1. **Odd behaviour after tuning** → Optimizations → *Back to stock* (Classic: *Restore originals*).
-2. **Still odd** → *↺ Return to boot-guard defaults* (Classic), then `centurion-autotune audit --fix`.
+1. **Odd behaviour after tuning** → Optimizations → *Back to stock*.
+2. **Still odd** → Optimizations → *Back to stock* → *Write every setting as it was at boot…*, then `centurion-autotune audit --fix`.
 3. **Everything at once** → `centurion-safe-mode` in a terminal, or *Emergency safe mode…* in the tray. It resets the CPU curve or undervolt, NVIDIA and AMD GPU settings, optimizations and Misc settings, gives the fans back to the firmware and picks the Balanced profile. It goes on when a step fails and names it. It does not switch off boot services, so what they apply comes back after a restart.
 4. **Crash on boot** → boot-guard pauses presets automatically; fix the offending undervolt / curve, then *Resume boot presets* on Home (or `sudo centurion-boot-guard reset`).
 5. **Bad GPU curve** → NVIDIA tab → *Reset All*; or `sudo nvcurve reset-all` from a console.

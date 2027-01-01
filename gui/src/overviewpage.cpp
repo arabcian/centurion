@@ -186,11 +186,9 @@ OverviewPage::OverviewPage(QWidget *parent, QWidget *navigation) : QWidget(paren
     content->installEventFilter(this);
 
     buildDetailsFoot(more);
-    if (theme::experimentalEnabled()) {
-        scroll_->takeWidget();
-        buildStudio(root);
-        delete content;  // the empty frames of the Classic column; every control has moved
-    }
+    scroll_->takeWidget();
+    buildStudio(root);
+    delete content;  // the empty frames of that column; every control has moved
 
     debounce_ = new QTimer(this);
     debounce_->setSingleShot(true);
@@ -220,7 +218,7 @@ QFrame *OverviewPage::buildVerdict(QVBoxLayout *&more) {
     titleFont.setPointSize(titleFont.pointSize() + 5);
     titleFont.setBold(true);
     summary_->setFont(titleFont);
-    if (theme::experimentalEnabled()) summary_->setProperty("role", "hero");
+    summary_->setProperty("role", "hero");
     theme::bindPresentation(summary_, [this] {
         summary_->setStyleSheet(QStringLiteral("color:%1").arg(stale_ ? theme::WARN : levelColor(worst_)));
     });
@@ -240,11 +238,8 @@ QFrame *OverviewPage::buildVerdict(QVBoxLayout *&more) {
     status_->setWordWrap(true);
     status_->setProperty("tone", "muted");
     heroLayout->addWidget(status_);
-    if (theme::experimentalEnabled())
-        sensorStatus_ = new healthboard::TemperatureLabel(tr("Current CPU temperature: %1 °C").arg(QStringLiteral("888.8")),
+    sensorStatus_ = new healthboard::TemperatureLabel(tr("Current CPU temperature: %1 °C").arg(QStringLiteral("888.8")),
                                                           tr("Current CPU temperature: unavailable"));
-    else
-        sensorStatus_ = new QLabel;
     sensorStatus_->setTextFormat(Qt::PlainText); sensorStatus_->setWordWrap(true); sensorStatus_->setProperty("tone", "muted");
 
     coverage_ = new QLabel;
@@ -287,10 +282,8 @@ void OverviewPage::buildTriageButton() {
     for (const auto &c : advanceddiagnostics::triageCategories()) {
         auto *action = menu->addAction(QCoreApplication::translate("advanceddiagnostics", c.shortLabel));
         action->setToolTip(QCoreApplication::translate("advanceddiagnostics", c.label));
-        if (theme::experimentalEnabled()) {
-            static constexpr const char *pictures[] = {"card", "cores", "bug", "disk", "wifi", "moon", "usb"};  // triageCategories()
-            action->setIcon(glyphs::icon(QString::fromLatin1(pictures[std::min<int>(menu->actions().size() - 1, 6)])));
-        }
+        static constexpr const char *pictures[] = {"card", "cores", "bug", "disk", "wifi", "moon", "usb"};  // triageCategories()
+        action->setIcon(glyphs::icon(QString::fromLatin1(pictures[std::min<int>(menu->actions().size() - 1, 6)])));
         connect(action, &QAction::triggered, this, [this, key = c.key] { Q_EMIT triage(key); });
     }
     triage_->setMenu(menu);
@@ -365,7 +358,7 @@ QFrame *OverviewPage::buildAdvice() {
 
 QHBoxLayout *OverviewPage::buildAreaHeading() {
     auto *row = new QHBoxLayout;
-    areaFilter_ = theme::experimentalEnabled() ? new homeparts::SegmentCombo : new QComboBox;
+    areaFilter_ = new homeparts::SegmentCombo;
     areaFilter_->setObjectName(QStringLiteral("healthAreaFilter"));
     areaFilter_->addItems({tr("All areas"), tr("Needs review"), tr("Not checked"), tr("Reviewed")});
     glyphs::items(areaFilter_, {"list", "notice", "off", "ok"});
@@ -638,7 +631,7 @@ void OverviewPage::onReply(const QJsonObject &r) {
 }
 
 void OverviewPage::setEvents(QAbstractItemModel *events) {
-    if (!events_) return;  // Classic has no such list
+    if (!events_) return;
     events_->setModel(events);
     events_->setColumnHidden(2, true);  // the component: the sentence names it
     for (int column : {0, 1}) events_->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
@@ -930,7 +923,7 @@ void OverviewPage::buildStudio(QVBoxLayout *root) {
     middle->addStretch(1);
 
     board_ = new healthboard::Board(emblem_);
-    grid_ = board_->grid();  // the Classic grid goes with its column
+    grid_ = board_->grid();  // the first grid goes with its column
 
     auto *checked = new QGroupBox(tr("What Was Checked"));
     glyphs::title(checked, "checklist");

@@ -29,7 +29,7 @@ class Stage2(unittest.TestCase):
         self.assertIn('historical, not live clocks',n)
     def test_explore_is_not_saved_as_editor_state(self):
         s=src('optimizetab.cpp')
-        self.assertIn('showAutotuneReport(d, {}, true)',s)
+        self.assertIn('showAutotuneReport(report_.d, {}, true)',src('optimizeviews.cpp'))
         table=function(s,'int OptimizeTab::reportRecommendations')
         self.assertIn('exploreOnly ? proposed',table)
         body=function(s,'void OptimizeTab::showAutotuneReport')
@@ -46,7 +46,7 @@ class Stage2(unittest.TestCase):
         self.assertIn('collectValues()',save)
         self.assertIn('!r.cached && !readbackStale_',table)
     def test_inspectors_do_not_write(self):
-        for filename,marker,end in [('fwattrtab.cpp','auto *inspect = new QPushButton(tr("Parameter inspector…"))','top->addWidget(inspect)'),('amdgputab.cpp','auto *capabilities = new QPushButton','top->addWidget(capabilities)')]:
+        for filename,marker,end in [('fwattrtab.cpp','auto *inspect = new QPushButton(tr("Parameter inspector…"))','\n    });'),('amdgputab.cpp','auto *capabilities = new QPushButton','top->addWidget(capabilities)')]:
             body=src(filename).split(marker,1)[1].split(end,1)[0]
             self.assertNotIn('privileged::run',body)
             self.assertIn('NoEditTriggers',body)
@@ -55,5 +55,5 @@ class Stage2(unittest.TestCase):
         body=s.split('void FanCurveWidget::setPoint',1)[1].split('void FanCurveWidget::mousePressEvent',1)[0]
         self.assertNotIn('hardware_',body)
         self.assertIn('setHardwareLevels(hw_)',s)
-        self.assertIn('Dashed: last EC table',s)
+        self.assertIn('Dashed: what the EC holds.',s)
 if __name__=='__main__': unittest.main()

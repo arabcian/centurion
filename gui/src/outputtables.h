@@ -41,7 +41,7 @@ class View final : public QWidget {
 public:
     explicit View(QWidget *parent = nullptr);
     void setText(const QString &text) { setTables(parse(text), text); }
-    /// `raw` is the text the tables came from: kept as the last tab, and all there is in the Classic UI.
+    /// `raw` is the text the tables came from: kept as the last tab.
     void setTables(const QList<Table> &tables, const QString &raw = {});
     /// The table on screen, tab-separated, with its headers, or the raw text when that is shown.
     QString copyText() const;

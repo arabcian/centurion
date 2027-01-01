@@ -169,11 +169,9 @@ private:
     bool fitting_ = false;
 };
 
-/// The row of a page's controls. It wraps in both interfaces: centred in Experimental, from the left in Classic.
+/// The row of a page's controls. It wraps, centred.
 inline QHBoxLayout *wrapRow() {
-    auto *row = new WrapRow;
-    row->setLeading(!theme::experimentalEnabled());
-    return row;
+    return new WrapRow;
 }
 
 }  // namespace pageparts

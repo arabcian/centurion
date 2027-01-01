@@ -1,5 +1,5 @@
 #pragma once
-// The scenes as a row of cards around the selected one (Experimental). It is the same list as in Classic: the
+// The scenes as a row of cards around the selected one (Experimental). The
 // order, the selection, the search and the tooltips are the list's own; only place, picture and pointer are here.
 #include "dials.h"
 #include "sceneicons.h"

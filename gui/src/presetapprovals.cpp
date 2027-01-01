@@ -210,7 +210,7 @@ void showList(QWidget *parent, const Actions &actions) {
     auto *steps = new QLabel(QCoreApplication::translate("PresetApprovals",
         "How to approve: unlock Centurion with your PIN (the lock button at the top), then:\n"
         "• Optimizations preset: press Approve presets…, look at the values and confirm. Nothing is applied by this.\n"
-        "• Startup preset: in Optimizations → Presets, turn “Written at every boot” off and on again (Classic: Apply at boot). It asks for the administrator password.\n"
+        "• Startup preset: in Optimizations → Presets, turn “Written at every boot” off and on again. It asks for the administrator password.\n"
         "• Scene: apply it once from the Scenes tab. This approves every step it names, its preset included. With a GPU curve, stay unlocked until the curve is written (about 20 s).\n"
         "• Advanced CPU settings: test them on the CPU Curve page in that power mode and keep them with the approval box checked.\n"
         "• GPU profile: apply it once on the GPU Curve page, and again after its values change.\n"

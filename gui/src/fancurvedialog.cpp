@@ -161,14 +161,12 @@ QVector<int> FanCurveWidget::columns(int width, int gutter) {
 }
 
 QRectF FanCurveWidget::plot() const {
-    if (!theme::experimentalEnabled()) return QRectF(rect()).adjusted(44, 14, -16, -30);
     const int line = fontMetrics().height();
     return QRectF(rect()).adjusted(gutter_, line + theme::GAP_M, -gutter_, -(line + theme::GAP_S));
 }
 
 QPointF FanCurveWidget::pos(int step, int level) const {
     const QRectF p = plot();
-    if (!theme::experimentalEnabled()) return {p.left() + p.width() * step / 9.0, p.bottom() - p.height() * (level - 1) / 9.0};
     const double inset = 14;  // the top and the bottom points stay whole
     return {p.left() + p.width() * (step + 0.5) / 10, p.bottom() - inset - (p.height() - 2 * inset) * (level - 1) / 9.0};
 }
@@ -272,42 +270,7 @@ void FanCurveWidget::focusOutEvent(QFocusEvent *e) {
 void FanCurveWidget::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    if (theme::experimentalEnabled()) paintStudio(p);
-    else paintClassic(p);
-}
-
-void FanCurveWidget::paintClassic(QPainter &p) {
-    const QRectF r = plot();
-    p.fillRect(rect(), QColor(theme::BG1));
-    p.setPen(QPen(QColor(theme::BORDER), 1));
-    for (int i = 0; i < 10; ++i) {
-        const QPointF a = pos(0, i + 1), b = pos(9, i + 1);
-        p.drawLine(QPointF(r.left(), a.y()), QPointF(r.right(), b.y()));
-        const QPointF c = pos(i, 1);
-        p.drawLine(QPointF(c.x(), r.top()), QPointF(c.x(), r.bottom()));
-    }
-    p.setPen(QColor(theme::MUTED));
-    for (int i = 1; i <= 10; ++i)
-        p.drawText(QRectF(0, pos(0, i).y() - 8, 38, 16), Qt::AlignRight | Qt::AlignVCenter, QString::number(i));
-    for (int s = 0; s < 10; ++s)
-        p.drawText(QRectF(pos(s, 1).x() - 20, r.bottom() + 6, 40, 16), Qt::AlignCenter, QString::number(s));
-    p.drawText(QRectF(r.left(), r.bottom() + 14, r.width(), 16), Qt::AlignRight, tr("temperature step →"));
-
-    if (hardware_.size() == 10) {
-        QPolygonF ref;
-        for (int s = 0; s < 10; ++s) ref << pos(s, hardware_[s]);
-        p.setPen(QPen(QColor(theme::MUTED), 2, Qt::DashLine));
-        p.drawPolyline(ref);
-    }
-    const QColor accent(theme::ACCENT);
-    QPolygonF line;
-    for (int s = 0; s < 10; ++s) line << pos(s, levels_[s]);
-    p.setPen(QPen(accent, 2.5));
-    p.drawPolyline(line);
-    p.setBrush(accent);
-    p.setPen(QPen(QColor(theme::BG0), 1.5));
-    const int near = hasFocus() ? step_ : drag_;
-    for (int s = 0; s < 10; ++s) p.drawEllipse(line[s], near == s ? 7 : 5.5, near == s ? 7 : 5.5);
+    paintStudio(p);
 }
 
 void FanCurveWidget::paintStudio(QPainter &p) {
@@ -454,19 +417,17 @@ FanCurveDialog::FanCurveDialog(const QString &helper, const QString &profile, QW
     table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table_->setSelectionMode(QAbstractItemView::NoSelection);
     table_->verticalHeader()->setVisible(false);
-    const bool studio = theme::experimentalEnabled();
-    response_ = studio ? new pageparts::Line : new QLabel;
-    response_->setWordWrap(!studio);
-    status_ = studio ? new pageparts::Line : new QLabel;  // one line there: a longer message must not move the chart
-    status_->setWordWrap(!studio);
-    status_->setTextFormat(studio ? Qt::PlainText : Qt::RichText);
+    response_ = new pageparts::Line;
+    response_->setWordWrap(false);
+    status_ = new pageparts::Line;  // one line there: a longer message must not move the chart
+    status_->setWordWrap(false);
+    status_->setTextFormat(Qt::PlainText);
     reload_ = new QPushButton(tr("Reload"));
     reload_->setToolTip(tr("Read the table the EC holds now."));
     apply_ = new QPushButton(tr("Apply"));
     assist_ = new QPushButton(tr("Assistant…"));
     assist_->setToolTip(tr("Propose a curve for a noise level and set the firmware's temperature limits with it."));
-    if (studio) buildStudio();
-    else buildClassic();
+    buildStudio();
 
     connect(curve_, &FanCurveWidget::changed, this, &FanCurveDialog::draftChanged);
     connect(reload_, &QPushButton::clicked, this, &FanCurveDialog::load);
@@ -490,48 +451,9 @@ FanCurveDialog::FanCurveDialog(const QString &helper, const QString &profile, QW
     load();
 }
 
-void FanCurveDialog::buildClassic() {
-    resize(760, 640);
-    auto *v = new QVBoxLayout(this);
-    auto *intro = new QLabel(tr("One curve for all fans: each point sets the fan <b>level</b> (1–10) for a temperature "
-                             "step. Every fan turns the level into its own RPM at its own sensor's temperature — see the "
-                             "table. Drag a point; the curve never goes down. The EC keeps the table across reboots and "
-                             "profile changes, and follows it only in the <b>Custom</b> profile (on AC)."));
-    intro->setWordWrap(true);
-    intro->setTextFormat(Qt::RichText);
-    v->addWidget(intro);
-    profileNote_ = new QLabel;
-    profileNote_->setTextFormat(Qt::RichText);
-    profileNote_->setWordWrap(true);
-    v->addWidget(profileNote_);
-    v->addWidget(curve_, 1);
-    auto *legend = new QLabel(tr("Dashed: last EC table (when available) · Solid: editable draft"));
-    legend->setWordWrap(true);
-    v->addWidget(legend);
-    table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    v->addWidget(table_, 1);
-    v->addWidget(response_);
-    v->addWidget(status_);
-
-    auto *h = new QHBoxLayout;
-    stock_ = new QPushButton(tr("Stock (1…10)"));
-    stock_->setToolTip(tr("Put the factory table in the editor (press Apply to write it)."));
-    connect(stock_, &QPushButton::clicked, this, [this] { draft(STOCK, {}); });
-    apply_->setObjectName(QStringLiteral("btnAccent"));
-    auto *close = new QPushButton(tr("Close"));
-    connect(close, &QPushButton::clicked, this, &QDialog::close);
-    h->addWidget(reload_);
-    h->addWidget(stock_);
-    h->addWidget(assist_);
-    h->addStretch(1);
-    h->addWidget(apply_);
-    h->addWidget(close);
-    v->addLayout(h);
-}
-
 void FanCurveDialog::buildStudio() {
     using namespace pageparts;
-    setObjectName(QStringLiteral("fanCurveStudio"));  // its size is remembered apart from the classic window's
+    setObjectName(QStringLiteral("fanCurveStudio"));
     resize(1080, 880);
     auto *v = new QVBoxLayout(this);
     v->setSpacing(theme::GAP_M);

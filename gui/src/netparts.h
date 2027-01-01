@@ -103,7 +103,7 @@ inline void rememberColumns(QTreeWidget *tree, const QString &id) {
     // Old global widths are migration input only; subsequent preferences are shell-local.
     const auto legacy = workspace::settings().value(QStringLiteral("network/columns/v1/") + id).toList();
     // Traffic changes its column semantics with aggregation mode; do not restore a sort for it.
-    workspace::rememberHeader(tree, workspace::key(theme::experimentalEnabled(), QStringLiteral("network/") + id),
+    workspace::rememberHeader(tree, workspace::key(QStringLiteral("network/") + id),
                               id != QStringLiteral("traffic") && tree->isSortingEnabled(), legacy);
 }
 

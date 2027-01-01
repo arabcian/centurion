@@ -183,12 +183,10 @@ QWidget *NetPage::connectionsTab() {
     conns_->setColumnWidth(4, 230);
     conns_->sortByColumn(0, Qt::AscendingOrder);
     vc->addWidget(conns_, 1);
-    if (theme::experimentalEnabled()) {
-        using namespace pageparts;
-        filter_->setFixedWidth(320);
-        filter_->setProperty("pill", true);
-        tablePage(vc, (new ActionBar(listening_, filter_, bAll))->bare(HEAD_ROW), {connInfo_}, new ActionBar(strip({bBlC, bKill}), new Keys(bInfoC, bWlC, bDetC), bExpC));
-    }
+    using namespace pageparts;
+    filter_->setFixedWidth(320);
+    filter_->setProperty("pill", true);
+    tablePage(vc, (new ActionBar(listening_, filter_, bAll))->bare(HEAD_ROW), {connInfo_}, new ActionBar(strip({bBlC, bKill}), new Keys(bInfoC, bWlC, bDetC), bExpC));
 
     auto detConn = [this](const QJsonObject &c) {
         connDetails(str(c, "remote"), c.value(QLatin1String("pid")).toInt(), str(c, "exe"), c.value(QLatin1String("uid")).toInteger(-1), str(c, "state"), c);
@@ -282,14 +280,12 @@ QWidget *NetPage::blockedTab() {
     blocked_->setColumnWidth(2, 210);
     blocked_->setColumnWidth(3, 240);
     vb->addWidget(blocked_, 1);
-    if (theme::experimentalEnabled()) {
-        using namespace pageparts;
-        auto *bInfoB = new QPushButton(tr("IP info"));
-        glyphs::button(bInfoB, "globe");
-        bInfoB->setToolTip(IP_INFO_TIP);
-        connect(bInfoB, &QPushButton::clicked, this, [this] { if (auto *it = blocked_->currentItem()) ipInfo(it->data(0, IpRole).toString()); });
-        tablePage(vb, about, {}, new ActionBar(strip({bBlB, bClear}), new Keys(bInfoB, bWlB, bWlDir), bExpB));
-    }
+    using namespace pageparts;
+    auto *bInfoB = new QPushButton(tr("IP info"));
+    glyphs::button(bInfoB, "globe");
+    bInfoB->setToolTip(IP_INFO_TIP);
+    connect(bInfoB, &QPushButton::clicked, this, [this] { if (auto *it = blocked_->currentItem()) ipInfo(it->data(0, IpRole).toString()); });
+    tablePage(vb, about, {}, new ActionBar(strip({bBlB, bClear}), new Keys(bInfoB, bWlB, bWlDir), bExpB));
 
     connect(bExpB, &QPushButton::clicked, this, [this] { exportTree(blocked_, QStringLiteral("blocked")); });
     menuFor(blocked_, [this](QMenu &m, QTreeWidgetItem *it) {
@@ -369,13 +365,11 @@ QWidget *NetPage::logTab() {
     connLog_->setSortingEnabled(true);  // click a header to sort; newest first until then
     connLog_->sortByColumn(0, Qt::DescendingOrder);
     vl->addWidget(connLog_, 1);
-    if (theme::experimentalEnabled()) {
-        using namespace pageparts;
-        logFilter_->setFixedWidth(320);
-        logFilter_->setProperty("pill", true);
-        tablePage(vl, (new ActionBar(nullptr, logFilter_, nullptr))->bare(HEAD_ROW), {logInfo_},
-                  new ActionBar(strip({bBlL, bClearL}), strip({bInfoL, bDetL}), bExpL));
-    }
+    using namespace pageparts;
+    logFilter_->setFixedWidth(320);
+    logFilter_->setProperty("pill", true);
+    tablePage(vl, (new ActionBar(nullptr, logFilter_, nullptr))->bare(HEAD_ROW), {logInfo_},
+              new ActionBar(strip({bBlL, bClearL}), strip({bInfoL, bDetL}), bExpL));
 
     connect(logFilter_, &QLineEdit::textChanged, this, &NetPage::filterConnLog);
     auto logIp = [this] { auto *it = connLog_->currentItem(); return it ? it->data(0, IpRole).toString() : QString(); };
@@ -429,16 +423,15 @@ QWidget *NetPage::rulesTab() {
     auto column = [&](const char *title, const char *hint, QWidget *list, QLineEdit *&edit) {
         auto *col = new QVBoxLayout;
         auto *name = new QLabel(QStringLiteral("<b>%1</b>").arg(tr(title)));
-        if (theme::experimentalEnabled()) { name->setAlignment(Qt::AlignCenter); name->setMinimumHeight(pageparts::HEAD_ROW); col->setSpacing(6); }
+        name->setAlignment(Qt::AlignCenter); name->setMinimumHeight(pageparts::HEAD_ROW); col->setSpacing(6);
         col->addWidget(name);
         col->addWidget(list, 1);
         auto *row = new QHBoxLayout;
         edit = new QLineEdit;
         edit->setPlaceholderText(QString::fromUtf8(hint));
-        if (theme::experimentalEnabled()) {  // the field over its keys: beside them it had no room for a path
-            col->addWidget(edit);
-            row->setAlignment(Qt::AlignCenter);
-        } else row->addWidget(edit, 1);
+        // the field over its keys: beside them it had no room for a path
+        col->addWidget(edit);
+        row->setAlignment(Qt::AlignCenter);
         col->addLayout(row);
         hr->addLayout(col, 1);
         return row;
@@ -483,17 +476,15 @@ QWidget *NetPage::rulesTab() {
     hr->addLayout(rulesBox);
     connect(bRulesOut, &QPushButton::clicked, this, &NetPage::exportRules);
     connect(bRulesIn, &QPushButton::clicked, this, &NetPage::importRules);
-    if (theme::experimentalEnabled()) {
-        auto *lists = pr;
-        pr = new QWidget;
-        auto *vr = new QVBoxLayout(pr);
-        vr->setContentsMargins(6, 6, 6, 6);
-        hr->setContentsMargins(0, 0, 0, 0);
-        hr->setSpacing(theme::GAP_L);
-        for (int i = 0; i < 3; ++i) hr->setStretch(i, 1);
-        vr->addWidget(lists, 1);
-        pageparts::tablePage(vr, nullptr, {}, new pageparts::ActionBar(nullptr, pageparts::strip({bRulesOut, bRulesIn}), pageparts::strip({bSubs})));
-    }
+    auto *lists = pr;
+    pr = new QWidget;
+    auto *vr = new QVBoxLayout(pr);
+    vr->setContentsMargins(6, 6, 6, 6);
+    hr->setContentsMargins(0, 0, 0, 0);
+    hr->setSpacing(theme::GAP_L);
+    for (int i = 0; i < 3; ++i) hr->setStretch(i, 1);
+    vr->addWidget(lists, 1);
+    pageparts::tablePage(vr, nullptr, {}, new pageparts::ActionBar(nullptr, pageparts::strip({bRulesOut, bRulesIn}), pageparts::strip({bSubs})));
 
     connect(bl_, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
         const QModelIndex it = bl_->indexAt(pos);
@@ -572,8 +563,7 @@ QWidget *NetPage::trafficTab() {
     trafficTree_->setColumnWidth(2, 110);
     trafficTree_->setColumnWidth(3, 110);
     vt->addWidget(trafficTree_, 1);
-    if (theme::experimentalEnabled())
-        pageparts::tablePage(vt, (new pageparts::ActionBar(nullptr, trafficMode_, nullptr))->bare(pageparts::HEAD_ROW), {trafficInfo_},
+    pageparts::tablePage(vt, (new pageparts::ActionBar(nullptr, trafficMode_, nullptr))->bare(pageparts::HEAD_ROW), {trafficInfo_},
                              new pageparts::ActionBar(nullptr, pageparts::primary(chartTraffic), pageparts::strip({bClearT, bExpT})));
     connect(trafficMode_, &QComboBox::currentIndexChanged, this, [this] { trafficSeen_ = QDateTime(); trafficTree_->clear(); fillTraffic(); });
     connect(bExpT, &QPushButton::clicked, this, [this] { exportTree(trafficTree_, QStringLiteral("traffic")); });
@@ -625,8 +615,7 @@ QWidget *NetPage::portsTab() {
     portsNote->setProperty("role", "muted");
     portsNote->setWordWrap(true);
     vp->addWidget(portsNote);
-    if (theme::experimentalEnabled())
-        pageparts::tablePage(vp, portsInfo_, {portsNote}, new pageparts::ActionBar(bPortClose, new pageparts::Keys(bPortLan, bPortOpen, bPortDefault), bExpP));
+    pageparts::tablePage(vp, portsInfo_, {portsNote}, new pageparts::ActionBar(bPortClose, new pageparts::Keys(bPortLan, bPortOpen, bPortDefault), bExpP));
     connect(bExpP, &QPushButton::clicked, this, [this] { exportTree(ports_, QStringLiteral("open-ports")); });
     connect(bPortOpen, &QPushButton::clicked, this, [this] { setPortState(QStringLiteral("open")); });
     connect(bPortLan, &QPushButton::clicked, this, [this] { setPortState(QStringLiteral("lan")); });
@@ -653,7 +642,7 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     auto *lockedView = new QWidget;
     auto *lockedBox = new QVBoxLayout(lockedView);
     lockedBox->addStretch(1);
-    if (theme::experimentalEnabled()) lockedBox->addWidget(new glyphs::Tile(QStringLiteral("lock"), 56), 0, Qt::AlignCenter);
+    lockedBox->addWidget(new glyphs::Tile(QStringLiteral("lock"), 56), 0, Qt::AlignCenter);
     auto *lockedText = new QLabel(tr("Network Protection is locked.\nUnlock the window to see connections, logs and rules."));
     lockedText->setAlignment(Qt::AlignCenter);
     lockedBox->addWidget(lockedText);
@@ -663,15 +652,12 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     lockedBox->addWidget(unlockBtn, 0, Qt::AlignCenter);
     lockedBox->addStretch(1);
     stack_->addWidget(lockedView);  // 0
-    if (theme::experimentalEnabled()) {
-        auto *scroll = pageparts::even(new QScrollArea);  // in a low window the page scrolls as a whole
-        scroll->setFrameShape(QFrame::NoFrame);
-        scroll->setWidgetResizable(true);
-        content->setMinimumWidth(1);
-        scroll->setWidget(content);
-        stack_->addWidget(scroll);
-    } else
-    stack_->addWidget(content);     // 1
+    auto *scroll = pageparts::even(new QScrollArea);  // in a low window the page scrolls as a whole
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    content->setMinimumWidth(1);
+    scroll->setWidget(content);
+    stack_->addWidget(scroll);     // 1
     auto *v = new QVBoxLayout(content);
     v->setContentsMargins(8, 6, 8, 6);
     v->setSpacing(6);
@@ -699,18 +685,14 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
                                "A connection is counted when it closes. Totals are kept for 90 days.\n"
                                "Needs the daemon running; switching it on turns on conntrack byte counters."));
     top->addWidget(accounting_);
-    if (theme::experimentalEnabled()) {
-        status_->setAlignment(Qt::AlignCenter);
-        v->addWidget((new pageparts::ActionBar(nullptr, new pageparts::FoldRow({guard_, lan_, logConns_, accounting_}), nullptr))->bare());
-    }
+    status_->setAlignment(Qt::AlignCenter);
+    v->addWidget((new pageparts::ActionBar(nullptr, new pageparts::FoldRow({guard_, lan_, logConns_, accounting_}), nullptr))->bare());
     v->addLayout(top);
 
     tabs_ = new QTabWidget;
     v->addWidget(tabs_, 1);
-    if (theme::experimentalEnabled()) {
-        tabs_->setMinimumHeight(380);
-        tabs_->tabBar()->setProperty("dense", true);  // nine tabs, also in a 1280 px window
-    }
+    tabs_->setMinimumHeight(380);
+    tabs_->tabBar()->setProperty("dense", true);  // nine tabs, also in a 1280 px window
     tabs_->addTab(connectionsTab(), tr("Connections"));
     tabs_->addTab(blockedTab(), tr("Blocked"));
     tabs_->addTab(logTab(), tr("Log"));
@@ -722,7 +704,6 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
         wifiTab_ = tabs_->addTab(wifi_, tr("Wi-Fi"));
         tabs_->setTabVisible(wifiTab_, false);
     };
-    if (!theme::experimentalEnabled()) addWifiTab();  // Experimental: the last tab, see below
 
     trafficTab_ = tabs_->addTab(trafficTab(), tr("Traffic"));
     portsTab_ = tabs_->addTab(portsTab(), tr("Open Ports"));
@@ -739,7 +720,7 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     // ── Lookup ── whois, DNS, port check, ping, traceroute
     lookup_ = new LookupTab([this](const QJsonObject &req, std::function<void(const QJsonObject &)> done, int ms) { runUser(req, std::move(done), ms); });
     tabs_->addTab(lookup_, tr("Lookup"));
-    if (theme::experimentalEnabled()) addWifiTab();
+    addWifiTab();
     glyphs::tabs(tabs_, {"link", "missing", "list", "checklist", "pulse", "plug", "shield", "lens", "wifi"});
 
     connect(guard_, &QCheckBox::toggled, this, [this](bool on) { runRoot({{"op", "set"}, {"guard", on}}); });

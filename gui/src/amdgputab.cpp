@@ -637,20 +637,16 @@ void AmdGpuTab::rebuildForm() {
     form_->setEnabled(!busy_ && unlock::Manager::instance().unlocked());
     auto *v = new QVBoxLayout(form_);
     v->setContentsMargins(0, 0, 0, 0);
-    // Experimental keeps the dynamic firmware-dependent controls intact, but
-    // lays out the individual power, curve and fan workflows in two columns.
-    // Classic retains the original single long-form editor.
+    // The individual power, curve and fan workflows stand in two columns.
     // Boxes are placed row by row in one grid (see the end of this function), so the two boxes of a
     // row always share one height and their contents start at the same top line.
-    const bool grid = theme::experimentalEnabled();
     QList<QGroupBox *> boxes;
     auto box = [&](const QString &title, const char *glyph) {
         auto *b = new QGroupBox(title);
         glyphs::title(b, glyph);
         auto *g = new QGridLayout(b);
         g->setColumnStretch(2, 1);
-        if (grid) boxes << b;
-        else v->addWidget(b);
+        boxes << b;
         return g;
     };
     auto row = [](QGridLayout *g, const char *source, QWidget *w, const QString &hint = {}) {
@@ -820,30 +816,28 @@ void AmdGpuTab::rebuildForm() {
                               spin(snap_.fanCurve->speed.first, snap_.fanCurve->speed.second, p, QStringLiteral(" %"))};
             points << qMakePair(tr("Point %1").arg(fanCurve_.size() - 1), fanCurve_.last());
         }
-        pointTable(grid || !fg ? box(tr("Fan curve"), "fan") : fg, QT_TR_NOOP("Fan curve"), points,
+        pointTable(box(tr("Fan curve"), "fan"), QT_TR_NOOP("Fan curve"), points,
                    tr("Hotspot temperature → fan speed; must not fall."));
     }
-    if (grid) {
-        // Firmware decides which categories exist (a hidden Power box has no controls). Two boxes of a row have the same
-        // width and height; a box left over spans the whole width, and in a narrow window every box does.
-        auto *g = new pageparts::FoldGrid(2, FORM_GAP);
-        for (QGroupBox *b : std::as_const(boxes)) {
-            // Not isHidden(): these boxes have no parent yet, and a parentless widget that was
-            // never shown reports hidden, so every box (and perf_ with it) was deleted.
-            if (b->layout()->count() == 0) { delete b; continue; }
-            // The rows start at the top of a taller card. Not an alignment of the grid: that would cut what wraps or folds.
-            auto *rows = static_cast<QGridLayout *>(b->layout());
-            rows->setRowStretch(rows->rowCount(), 1);
-            const auto own = tables.value(b);
-            if (own.isEmpty()) { g->add(b); continue; }
-            g->add(b, [b, own] {
-                int more = 0;
-                for (const pageparts::FoldGrid *t : own) more = std::max(more, t->unfolded() - t->minimumSize().width());
-                return b->minimumSizeHint().width() + more;
-            });
-        }
-        v->addLayout(g);
+    // Firmware decides which categories exist (a hidden Power box has no controls). Two boxes of a row have the same
+    // width and height; a box left over spans the whole width, and in a narrow window every box does.
+    auto *g = new pageparts::FoldGrid(2, FORM_GAP);
+    for (QGroupBox *b : std::as_const(boxes)) {
+        // Not isHidden(): these boxes have no parent yet, and a parentless widget that was
+        // never shown reports hidden, so every box (and perf_ with it) was deleted.
+        if (b->layout()->count() == 0) { delete b; continue; }
+        // The rows start at the top of a taller card. Not an alignment of the grid: that would cut what wraps or folds.
+        auto *rows = static_cast<QGridLayout *>(b->layout());
+        rows->setRowStretch(rows->rowCount(), 1);
+        const auto own = tables.value(b);
+        if (own.isEmpty()) { g->add(b); continue; }
+        g->add(b, [b, own] {
+            int more = 0;
+            for (const pageparts::FoldGrid *t : own) more = std::max(more, t->unfolded() - t->minimumSize().width());
+            return b->minimumSizeHint().width() + more;
+        });
     }
+    v->addLayout(g);
     v->addStretch(1);
     formHost_->addWidget(form_);
 }

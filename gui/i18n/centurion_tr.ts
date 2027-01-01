@@ -3505,6 +3505,18 @@ Kernel uptime: %2
         </message>
         <message><source> s</source><translation> sn</translation></message>
         <message><source>Standard: %1 s. Shorter is smoother and uses more processor time and battery.</source><translation>Standart: %1 sn. Kısa aralık daha akıcıdır, ama daha çok işlemci ve pil harcar.</translation></message>
+        <message><source>Drawing</source><translation>Çizim</translation></message>
+        <message><source>Rich</source><translation>Zengin</translation></message>
+        <message><source>Plain</source><translation>Sade</translation></message>
+        <message><source>Rich: light, gradients, glass and animation.
+Plain: the same pages in flat colours.
+Applied by restarting the app (a few seconds).</source><translation>Zengin: ışık, renk geçişleri, cam ve hareket.
+Sade: aynı sayfalar düz renklerle.
+Uygulama yeniden başlatılarak uygulanır (birkaç saniye).</translation></message>
+        <message><source>Could not save the drawing choice.</source><translation>Çizim tercihi kaydedilemedi.</translation></message>
+        <message><source>Pending drawing choice cleared.</source><translation>Bekleyen çizim tercihi iptal edildi.</translation></message>
+        <message><source>Restart Centurion now to change the drawing?</source><translation>Çizimi değiştirmek için Centurion şimdi yeniden başlatılsın mı?</translation></message>
+        <message><source>The drawing changes at the next start.</source><translation>Çizim bir sonraki açılışta değişir.</translation></message>
         <message><source>Could not save the refresh interval.</source><translation>Tazeleme aralığı kaydedilemedi.</translation></message>
         <message><source>Home refresh</source><translation>Ana sayfa tazeleme</translation></message>
         <message><source>Processor refresh</source><translation>İşlemci tazeleme</translation></message>
@@ -4597,36 +4609,6 @@ Kapalı: artık klavyeyi izlemez; kendi parlaklığı buradan ayarlanamaz.</tran
             <translation>Açılışta görünen Lenovo logosunu kendi resminizle değiştirin.</translation>
         </message>
         <message>
-            <location filename="../src/hometab.cpp" line="247"/>
-            <source>Experimental</source>
-            <translation>Deneysel</translation>
-        </message>
-        <message>
-            <location filename="../src/hometab.cpp" line="248"/>
-            <source>Classic</source>
-            <translation>Klasik</translation>
-        </message>
-        <message>
-            <location filename="../src/hometab.cpp" line="254"/>
-            <source>Could not save the interface mode.</source>
-            <translation>Arayüz modu kaydedilemedi.</translation>
-        </message>
-        <message>
-            <location filename="../src/hometab.cpp" line="257"/>
-            <source>Interface</source>
-            <translation>Arayüz</translation>
-        </message>
-        <message>
-            <location filename="../src/hometab.cpp" line="258"/>
-            <source>Restart Centurion now to switch interface layout?</source>
-            <translation>Arayüz düzenini değiştirmek için Centurion şimdi yeniden başlatılsın mı?</translation>
-        </message>
-        <message>
-            <location filename="../src/hometab.cpp" line="260"/>
-            <source>The interface changes at the next start.</source>
-            <translation>Arayüz bir sonraki açılışta değişir.</translation>
-        </message>
-        <message>
             <location filename="../src/hometab.cpp" line="283"/>
             <source>Preferences</source>
             <translation>Tercihler</translation>
@@ -4647,17 +4629,8 @@ Kapalı: artık klavyeyi izlemez; kendi parlaklığı buradan ayarlanamaz.</tran
             <translation>Donanım ve Aygıt Yazılımı</translation>
         </message>
         <message>
-            <location filename="../src/hometab.cpp" line="246"/>
-            <source>Choose the original UI or the experimental layout. Applies on restart.</source>
-            <translation>Özgün arayüzü veya deneysel düzeni seçin. Yeniden başlatıldığında uygulanır.</translation>
-        </message>
-        <message>
             <source>Pending theme choice cleared.</source>
             <translation>Bekleyen tema tercihi iptal edildi.</translation>
-        </message>
-        <message>
-            <source>Pending interface choice cleared.</source>
-            <translation>Bekleyen arayüz tercihi iptal edildi.</translation>
         </message>
         <message>
             <source>Restore last page</source>
@@ -17981,10 +17954,6 @@ SHA-256: %2</translation>
             <translation>Bilinmiyor / kaydedilmedi</translation>
         </message>
         <message>
-            <source>%1: removed from boot preset</source>
-            <translation>%1: açılış profilinden kaldırılacak</translation>
-        </message>
-        <message>
             <source>Apply at boot</source>
             <translation>Açılışta uygula</translation>
         </message>
@@ -18306,18 +18275,6 @@ Yerleşik sürüm geri gelir.</translation></message>
         <message><source>Use for games</source><translation>Oyunlar için kullan</translation></message>
         <message><source>★ "%1" is now the game preset. Hook centurion-gamemode into Lutris/Steam (Game launch tab).</source><translation>★ "%1" artık oyun ön ayarı. centurion-gamemode'u Lutris/Steam'e bağlayın (Oyun başlatma sekmesi).</translation></message>
         <message><source>Check the rows to apply at boot first.</source><translation>Önce açılışta uygulanacak satırları işaretleyin.</translation></message>
-        <message><source>Store %1 checked setting(s) as the boot preset?
-
-They are applied early at every boot by the centurion-tune OpenRC service:
-    rc-update add centurion-tune boot</source><translation>İşaretli %1 ayar açılış ön ayarı olarak saklansın mı?
-
-Her açılışta erkenden centurion-tune OpenRC servisi tarafından uygulanırlar:
-    rc-update add centurion-tune boot</translation></message>
-        <message><source>
-
-⚠ Includes: %1. A bad value here is applied before you can log in.</source><translation>
-
-⚠ İçerdikleri: %1. Buradaki kötü bir değer siz oturum açamadan uygulanır.</translation></message>
         <message><source>Boot preset not stored: %1</source><translation>Açılış ön ayarı saklanmadı: %1</translation></message>
         <message><source>Boot preset "%1" stored.</source><translation>Açılış ön ayarı "%1" saklandı.</translation></message>
         <message><source>Boot preset "%1" stored without %2 (refused by the safety audit).</source><translation>Açılış ön ayarı "%1", %2 olmadan saklandı (güvenlik denetimi reddetti).</translation></message>
@@ -19223,10 +19180,6 @@ Denensin mi?</translation></message>
         <message>
             <source>Unknown / not saved</source>
             <translation>Bilinmiyor / kaydedilmedi</translation>
-        </message>
-        <message>
-            <source>%1: removed from boot preset</source>
-            <translation>%1: açılış profilinden kaldırılacak</translation>
         </message>
         <message>
             <source>Boot preset was not cleared.</source>
@@ -50943,13 +50896,11 @@ Now: %2</source>
         <message><source>Cold</source><translation>Soğuk</translation></message>
         <message><source>Could not keep settings. %1</source><translation>Ayarlar korunamadı. %1</translation></message>
         <message><source>Curve Shaper</source><translation>Curve Shaper</translation></message>
-        <message><source>Curve Shaper / iGPU</source><translation>Curve Shaper / iGPU</translation></message>
         <message><source>EDC (A)</source><translation>EDC (A)</translation></message>
         <message><source>Fast PPT (W)</source><translation>Hızlı PPT (W)</translation></message>
         <message><source>Finish the active CO operation first.</source><translation>Önce devam eden CO işlemini tamamlayın.</translation></message>
         <message><source>Fmax (MHz)</source><translation>Fmax (MHz)</translation></message>
         <message><source>Hide ACPI AOD ranges</source><translation>ACPI AOD aralıklarını gizle</translation></message>
-        <message><source>Hide CPU capabilities</source><translation>İşlemci özelliklerini gizle</translation></message>
         <message><source>High</source><translation>Yüksek</translation></message>
         <message><source>Hot</source><translation>Sıcak</translation></message>
         <message><source>Include Curve Shaper</source><translation>Curve Shaper’ı profile ekle</translation></message>
@@ -50965,9 +50916,7 @@ Now: %2</source>
         <message><source>Minimum</source><translation>En düşük</translation></message>
         <message><source>Moderate</source><translation>Ilık</translation></message>
         <message><source>Original values restored and verified.</source><translation>Önceki değerler geri yüklendi ve doğrulandı.</translation></message>
-        <message><source>PBO / DPTC</source><translation>PBO / DPTC</translation></message>
         <message><source>PPT (W)</source><translation>PPT (W)</translation></message>
-        <message><source>Power, current and boost limits</source><translation>Güç, akım ve hız artırma sınırları</translation></message>
         <message><source>Read ACPI AOD ranges</source><translation>ACPI AOD aralıklarını oku</translation></message>
         <message><source>Read failed or power mode changed. Refresh live values.</source><translation>Okuma başarısız oldu veya güç modu değişti. Canlı değerleri yenileyin.</translation></message>
         <message><source>Read live</source><translation>Canlı değerleri oku</translation></message>
@@ -50999,7 +50948,6 @@ Now: %2</source>
         <message><source>Verified. Automatic rollback in %1 s.</source><translation>Doğrulandı. %1 sn sonra otomatik olarak geri alınacak.</translation></message>
         <message><source>Verified. Automatic rollback is armed.</source><translation>Doğrulandı. Otomatik geri alma etkin.</translation></message>
         <message><source>Verifying targets…</source><translation>Hedefler doğrulanıyor…</translation></message>
-        <message><source>iGPU Curve Optimizer</source><translation>iGPU Curve Optimizer</translation></message>
         <message><source>iGPU offset</source><translation>iGPU ofseti</translation></message>
         <message><source>Power mode changed. Automatic rollback in %1 s.</source><translation>Güç modu değişti. Ayarlar %1 sn sonra otomatik olarak geri alınacak.</translation></message>
         <message><source>Power mode changed. Automatic rollback is armed.</source><translation>Güç modu değişti. Otomatik geri alma etkin.</translation></message>
@@ -52367,14 +52315,14 @@ Kayıt kimliği: %6
         <message>
             <source>How to approve: unlock Centurion with your PIN (the lock button at the top), then:
 • Optimizations preset: press Approve presets…, look at the values and confirm. Nothing is applied by this.
-• Startup preset: in Optimizations → Presets, turn “Written at every boot” off and on again (Classic: Apply at boot). It asks for the administrator password.
+• Startup preset: in Optimizations → Presets, turn “Written at every boot” off and on again. It asks for the administrator password.
 • Scene: apply it once from the Scenes tab. This approves every step it names, its preset included. With a GPU curve, stay unlocked until the curve is written (about 20 s).
 • Advanced CPU settings: test them on the CPU Curve page in that power mode and keep them with the approval box checked.
 • GPU profile: apply it once on the GPU Curve page, and again after its values change.
 Built-in presets that you have not used are not listed.</source>
             <translation>Nasıl onaylanır: Centurion'un kilidini PIN'inizle açın (üstteki kilit düğmesi), sonra:
 • Optimizasyon ön ayarı: Ön ayarları onayla…'ya basın, değerlere bakın ve onaylayın. Bu işlem hiçbir şeyi uygulamaz.
-• Açılış ön ayarı: Optimizasyonlar → Ön ayarlar'da “Her açılışta yazılır” seçeneğini kapatıp yeniden açın (Klasik: Açılışta uygula). Yönetici parolası sorulur.
+• Açılış ön ayarı: Optimizasyonlar → Ön ayarlar'da “Her açılışta yazılır” seçeneğini kapatıp yeniden açın. Yönetici parolası sorulur.
 • Sahne: Sahneler sekmesinden bir kez uygulayın. Ön ayarı dahil, yazılı her adımı onaylanır. GPU eğrisi varsa, eğri yazılana kadar (yaklaşık 20 sn) kilidi açık tutun.
 • Gelişmiş CPU ayarları: İşlemci Eğrisi sayfasında, o güç modunda deneyin ve onay kutusu işaretliyken koruyun.
 • GPU profili: GPU Eğrisi sayfasında bir kez, değerleri değişirse yeniden uygulayın.

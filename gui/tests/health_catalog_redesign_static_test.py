@@ -32,7 +32,7 @@ checks = {
     'Favorites is left out when empty, not filled with random default cards': all(x in catalog for x in ('if (!favorites.isEmpty())', 'v->addWidget(heading(tr("Favorites")')) and 'recommendedKeys' not in catalog,
     'quick access no hardcoded EDID/firmware/power defaults': all(k not in catalog for k in ('QStringLiteral("EDID / VRR")', 'QStringLiteral("Power Limit Source Map")', 'QStringLiteral("Hardware snapshot")')),
     'favorite cards honor available width': 'std::min(toolFeaturedColumns_, int(favorites.size()))' in catalog and 'width / 390, 1, 3' in catalog,
-    'cards let text grow instead of clipping': 'setMaximumHeight' not in card and 'QFrame' in card and 'auto *description = new QLabel(about)' in card,
+    'cards let text grow instead of clipping': 'setMaximumHeight' not in card and 'new DiagnosticEntryCard' in card and 'auto *description = new QLabel(about)' in card,
     'pinning does not open the underlying tool': has_all('healthCatalogPin', 'guiSettings().setValue(QStringLiteral("health/pinned_tools")', 'card->setActivation([this, page] { openTool(page); })'),
     'tool opening still uses lazy original page': has_all('toolPages_->setCurrentWidget(page)', 'systools::addPages(&toolsRegistry)'),
     'filtered directory remains two column': has_all('width / 480, 1, 2', 'healthCatalogSection', 'healthToolCategory'),

@@ -456,11 +456,9 @@ DgpuPage::DgpuPage(QWidget *parent) : QWidget(parent) {
     hint->setProperty("tone", "muted");
     root->addWidget(hint);
 
-    if (theme::experimentalEnabled()) {
-        using namespace pageparts;
-        centred({verdict_, hint});
-        finish(root, new ActionBar(awake_, new Keys(bCopy, primary(bRefresh), closeProcess_), enablePm_));
-    }
+    using namespace pageparts;
+    centred({verdict_, hint});
+    finish(root, new ActionBar(awake_, new Keys(bCopy, primary(bRefresh), closeProcess_), enablePm_));
 
     timer_ = new QTimer(this);
     timer_->setInterval(POLL_MS);

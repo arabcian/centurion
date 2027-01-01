@@ -100,7 +100,7 @@ static QIcon brandIcon(const QString &name) {
     QFile f(QStringLiteral(":/%1.svg").arg(name));
     if (!f.open(QIODevice::ReadOnly)) return {};
     QByteArray svg = f.readAll();
-    if (theme::experimentalEnabled() && theme::richGraphics()) {
+    if (theme::richGraphics()) {
         // The helmet and the frame take the accent, never too dark for the lines drawn on them.
         // The crest is the same in every theme.
         static constexpr float MIN_LIGHTNESS = 0.66f;
@@ -116,13 +116,13 @@ static QIcon brandIcon(const QString &name) {
 }
 
 QIcon appIcon() {
-    return brandIcon(theme::experimentalEnabled() && theme::richGraphics() ? QStringLiteral("centurion") : QStringLiteral("centurion-classic"));
+    return brandIcon(theme::richGraphics() ? QStringLiteral("centurion") : QStringLiteral("centurion-classic"));
 }
 
 /// The same helmet without the tile and with fewer, larger parts: it fills the 16-24 px of a panel, and its
 /// dark outline separates it from light and dark panels alike.
 static QIcon trayIcon() {
-    return theme::experimentalEnabled() && theme::richGraphics() ? brandIcon(QStringLiteral("centurion-tray")) : appIcon();
+    return theme::richGraphics() ? brandIcon(QStringLiteral("centurion-tray")) : appIcon();
 }
 
 Tray::Tray(MainWindow *win) : QSystemTrayIcon(trayIcon(), win), win_(win), menu_(new QMenu), notifier_(new Notifier(this)) {
@@ -336,7 +336,7 @@ void Tray::watchScenes() {
 /// finds nothing to show, and Centurion opens its card.
 void Tray::setUpMenu() {
     shell_ = menu_;
-    if (theme::experimentalEnabled() && TrayPopup::supported()) {
+    if (TrayPopup::supported()) {
         card_ = new TrayMenu(menu_);
         connect(this, &QObject::destroyed, card_, &QObject::deleteLater);
         // Closing this presentation cancels its watchdog and any queued refresh. A later
@@ -654,7 +654,7 @@ static QIcon glyphIcon(const char *body, const char *color) {
                                        "<g transform='translate(5 5) scale(.5833)' stroke-width='2.2'>";
     QByteArray svg = QByteArrayLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='@' "
                                        "stroke-width='1.65' stroke-linecap='round' stroke-linejoin='round'>")
-                     + (theme::experimentalEnabled() && theme::richGraphics() ? LIT : PLAIN) + body + "</g></svg>";
+                     + (theme::richGraphics() ? LIT : PLAIN) + body + "</g></svg>";
     svg.replace('@', color).replace("%surface", theme::BG1);
     static QHash<QByteArray, QIcon> drawn;  // the menu is filled anew on every change
     QIcon &icon = drawn[svg];
@@ -662,9 +662,9 @@ static QIcon glyphIcon(const char *body, const char *color) {
     return icon = rasterIcon(svg, {16, 22, 32, 44, 52});
 }
 
-/// An entry's picture: one quiet colour in Classic, the hue of its area in Experimental.
-static QIcon areaIcon(const char *body, const char *classic, const char *area) {
-    return glyphIcon(body, theme::experimentalEnabled() ? glyphs::ink(QLatin1String(area)).name().toLatin1().constData() : classic);
+/// An entry's picture, in the hue of its area.
+static QIcon areaIcon(const char *body, const char *area) {
+    return glyphIcon(body, glyphs::ink(QLatin1String(area)).name().toLatin1().constData());
 }
 
 namespace glyph {
@@ -691,9 +691,8 @@ static const char *SUN = "<circle cx='12' cy='12' r='4'/>"
                          "<path d='M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5'/>";
 }
 
-/// Classic has no pictures on the entries of its pages.
 static QIcon entryIcon(const QByteArray &body, const QColor &color) {
-    return theme::experimentalEnabled() ? glyphIcon(body.constData(), color.name().toLatin1().constData()) : QIcon();
+    return glyphIcon(body.constData(), color.name().toLatin1().constData());
 }
 static QIcon entryIcon(const QByteArray &body, const char *area) { return entryIcon(body, glyphs::ink(QLatin1String(area))); }
 
@@ -711,7 +710,6 @@ QIcon effectIcon(const QString &sceneMode) {
 
 /// The pictures of the live effects, by the data ReactiveLighting gives its entries.
 static void drawEffects(QMenu *menu) {
-    if (!theme::experimentalEnabled()) return;
     for (QAction *a : menu->actions()) {
         if (const auto *art = trayicons::find(trayicons::EFFECTS, a->data().toString())) a->setIcon(entryIcon(*art));
         if (a->menu()) drawEffects(a->menu());
@@ -720,11 +718,7 @@ static void drawEffects(QMenu *menu) {
 
 static void disabledEntry(QMenu *m, const QString &t) { m->addAction(entryIcon(trayicons::NOTHING, "lens"), t)->setEnabled(false); }
 
-static QIcon curveIcon(const char *body, const char *page, const char *area) {
-    return theme::experimentalEnabled() ? areaIcon(body, theme::ACCENT, area) : experimentalui::navigationIcon(QLatin1String(page));
-}
-
-QIcon sceneMenuIcon() { return areaIcon(glyph::SCENE, theme::FG_DIM, "flask"); }
+QIcon sceneMenuIcon() { return areaIcon(glyph::SCENE, "flask"); }
 
 QIcon sessionLockIcon(bool unlocked) {
     QByteArray body = unlocked ? "<path d='M8 10V7a4 4 0 0 1 8 0'/>" : "<path d='M8 10V7a4 4 0 0 1 8 0v3'/>";
@@ -738,7 +732,7 @@ void Tray::addLightingMenu() {
     auto *access = win_->lightingAccess();
     if (!access) return;
 
-    auto *lights = menu_->addMenu(areaIcon(glyph::KEYBOARD, theme::ACCENT, "keyboard"), tr("Keyboard Lighting"));
+    auto *lights = menu_->addMenu(areaIcon(glyph::KEYBOARD, "keyboard"), tr("Keyboard Lighting"));
     auto *toggle = lights->addAction(QString(), this, [this, access] {
         if (access->granted()) access->release();
         else if (!access->pending()) {
@@ -772,7 +766,7 @@ void Tray::addLightingMenu() {
         connect(lt, &LightingTab::stateChanged, power, refreshPower);
         connect(lights, &QMenu::aboutToShow, power, refreshPower);
         refreshPower();
-        auto *builtIn = lights->addMenu(areaIcon(glyph::SCENE, theme::FG_DIM, "flask"), tr("Built-in effects"));
+        auto *builtIn = lights->addMenu(areaIcon(glyph::SCENE, "flask"), tr("Built-in effects"));
         // Not a dead end: nothing else in this menu reads the keyboard again after one failed answer.
         auto *noKeyboard = builtIn->addAction(tr("Keyboard not read — try again"), this, &Tray::readKeyboard);
         noKeyboard->setIcon(glyphIcon(glyph::RESET, theme::WARN));
@@ -810,7 +804,7 @@ void Tray::addLightingMenu() {
             });
         }
         builtIn->addSeparator();
-        auto *brightness = builtIn->addMenu(areaIcon(glyph::SUN, theme::ACCENT, "star"), tr("Brightness"));
+        auto *brightness = builtIn->addMenu(areaIcon(glyph::SUN, "star"), tr("Brightness"));
         auto *levels = new QActionGroup(builtIn);
         for (int b = 1; b <= lighting::MAX_BRIGHTNESS; ++b) {
             addChoice(brightness, levels, entryIcon(trayicons::sun(b, lighting::MAX_BRIGHTNESS), "star"), QString::number(b), [lt, b] { return b == lt->brightnessTarget(); },
@@ -819,32 +813,30 @@ void Tray::addLightingMenu() {
     }
 
     if (auto *reactive = win_->reactiveLighting()) {
-        auto *live = lights->addMenu(areaIcon(glyph::LIVE, theme::ACCENT, "overview"), tr("Live lighting"));
+        auto *live = lights->addMenu(areaIcon(glyph::LIVE, "overview"), tr("Live lighting"));
         reactive->addMenuActions(live);
         drawEffects(live);
     }
 
     if (lights->actions().size() > 2) lights->addSeparator();
-    lights->addAction(areaIcon(glyph::TUNE, theme::FG_DIM, "disk"), tr("Open lighting settings"), this,
+    lights->addAction(areaIcon(glyph::TUNE, "disk"), tr("Open lighting settings"), this,
                       [this] { win_->showTab(QStringLiteral("Lighting")); })->setProperty(TrayMenu::CLOSES, true);
 }
 
-/// Classic marks a saved entry with a tick. Beside a drawn icon it reads as the current choice.
-static QString savedName(const QString &name) { return theme::experimentalEnabled() ? name : presetstorage::label(name); }
 
 /// Scenes: the whole machine in one click; the component menus below stay for one-off changes.
 void Tray::addSceneMenu() {
     SceneEngine *eng = win_->scenes();
     const QStringList sceneNames = scenes::names();
     if (sceneNames.isEmpty()) return;
-    const QString active = eng->active().isEmpty() ? QString() : savedName(eng->active());
+    const QString active = eng->active().isEmpty() ? QString() : eng->active();
     menu_->setProperty(TrayMenu::VALUE, active.isEmpty() ? tr("No active scene") : tr("Scene: %1").arg(active));
     QMenu *sm = menu_->addMenu(sceneMenuIcon(), tr("Scene"));
     sm->menuAction()->setProperty(TrayMenu::VALUE, active);
     for (const QString &n : sceneNames) {
         const auto studio = scenes::load(n).value_or(scenes::Scene{}).studio;
         QAction *a = sm->addAction(sceneicons::sceneIcon(studio.value("icon").toString(), sceneicons::color(studio)),
-                                   savedName(n));
+                                   n);
         a->setCheckable(true);
         a->setChecked(n == eng->active());
         markCurrent(a);
@@ -877,7 +869,7 @@ void Tray::addSceneMenu() {
 }
 
 void Tray::addPowerMenu() {
-    QMenu *pm = menu_->addMenu(areaIcon(glyph::POWER, theme::ACCENT, "bell"), tr("Power Profile"));
+    QMenu *pm = menu_->addMenu(areaIcon(glyph::POWER, "bell"), tr("Power Profile"));
     pm->setEnabled(!privileged::coSearchActive());
     HomeTab *home = win_->home();
     const QStringList profiles = home->offeredProfiles();
@@ -900,7 +892,7 @@ void Tray::addPowerMenu() {
 void Tray::addCpuProfiles(QMenu *menu, const QStringList &names, const char *area, const QString &title) {
     if (names.isEmpty()) disabledEntry(menu, tr("(no saved profiles)"));
     for (const QString &n : names)
-        connect(menu->addAction(entryIcon(trayicons::CURVE, area), savedName(n)), &QAction::triggered, this, [this, title, n] {
+        connect(menu->addAction(entryIcon(trayicons::CURVE, area), n), &QAction::triggered, this, [this, title, n] {
             // Straight from the profile file, like a scene: loading it into the tab first replaced
             // unsaved values in the editor and could open a modal box behind the hidden window.
             if (!claimCooldown()) return;
@@ -914,7 +906,7 @@ void Tray::addCpuProfiles(QMenu *menu, const QStringList &names, const char *are
 void Tray::addCpuCurveMenu() {
     RyzenTab *ryzen = win_->ryzen();
     if (!ryzen) return;
-    QMenu *rm = menu_->addMenu(curveIcon(glyph::CPU, "Ryzen Curve", "wrench"), tr("CPU Curve"));
+    QMenu *rm = menu_->addMenu(areaIcon(glyph::CPU, "wrench"), tr("CPU Curve"));
     rm->setEnabled(!privileged::coSearchActive());
     addCpuProfiles(rm, ryzen->savedProfileNames(), "wrench", tr("CPU Curve"));
     rm->addSeparator();
@@ -931,7 +923,7 @@ void Tray::addCpuCurveMenu() {
 void Tray::addUndervoltMenu() {
     IntelTab *intel = win_->intel();
     if (!intel) return;
-    QMenu *im = menu_->addMenu(areaIcon(glyph::CPU, theme::INFO, "lens"), tr("CPU Undervolt (Intel)"));
+    QMenu *im = menu_->addMenu(areaIcon(glyph::CPU, "lens"), tr("CPU Undervolt (Intel)"));
     addCpuProfiles(im, intel->savedProfileNames(), "lens", tr("CPU undervolt"));
     im->addSeparator();
     connect(im->addAction(glyphIcon(glyph::RESET, theme::WARN), tr("Reset voltages")), &QAction::triggered, this, [this, intel] {
@@ -945,12 +937,12 @@ void Tray::addUndervoltMenu() {
 void Tray::addGpuCurveMenu() {
     NvidiaTab *nv = win_->nvidia();
     if (!nv) return;  // no NVIDIA GPU → no menu
-    QMenu *nm = menu_->addMenu(curveIcon(glyph::GPU, "NVIDIA Curve", "card"), tr("GPU Curve"));
+    QMenu *nm = menu_->addMenu(areaIcon(glyph::GPU, "card"), tr("GPU Curve"));
     const QStringList nnames = nv->profileNames();
     const QString def = nv->defaultProfileName();
     if (nnames.isEmpty()) disabledEntry(nm, tr("(no saved profiles)"));
     for (const QString &n : nnames)
-        connect(nm->addAction(entryIcon(trayicons::CURVE, "card"), savedName(n) + (n == def ? QStringLiteral("  ★") : QString())), &QAction::triggered, this, [this, n] {
+        connect(nm->addAction(entryIcon(trayicons::CURVE, "card"), n + (n == def ? QStringLiteral("  ★") : QString())), &QAction::triggered, this, [this, n] {
             if (claimCooldown()) applyGpuProfile(tr("GPU Curve"), n);
         });
     nm->addSeparator();
@@ -965,23 +957,18 @@ void Tray::addGpuCurveMenu() {
 }
 
 void Tray::addOptimizationsMenu() {
-    QMenu *om = menu_->addMenu(areaIcon(glyph::TUNE, theme::FG_DIM, "disk"), tr("Optimizations"));
+    QMenu *om = menu_->addMenu(areaIcon(glyph::TUNE, "disk"), tr("Optimizations"));
     OptimizeTab *opt = win_->optimize();
     const QString game = opt->gamePreset();
     for (const QString &n : opt->presetNames()) {
         bool approved = false;
         QAction *action;
-        if (theme::experimentalEnabled()) {  // the plain name, so that all names start in one line; the rest stands at the right
-            QStringList notes{opt->presetNote(n, &approved)};
-            if (n == game) notes << QStringLiteral("★");
-            notes.removeAll(QString());
-            action = om->addAction(entryIcon(trayicons::preset(n)), n);
-            action->setProperty(TrayMenu::VALUE, notes.join(QStringLiteral("  ")));
-        } else {
-            QString label = opt->presetDisplayName(n, &approved);
-            if (n == game) label += QStringLiteral("  ★");
-            action = om->addAction(label);
-        }
+        // the plain name, so that all names start in one line; the rest stands at the right
+        QStringList notes{opt->presetNote(n, &approved)};
+        if (n == game) notes << QStringLiteral("★");
+        notes.removeAll(QString());
+        action = om->addAction(entryIcon(trayicons::preset(n)), n);
+        action->setProperty(TrayMenu::VALUE, notes.join(QStringLiteral("  ")));
         action->setEnabled(approved);
         connect(action, &QAction::triggered, this, [this, opt, n] {
             if (!claimCooldown()) return;
@@ -1006,7 +993,7 @@ void Tray::addFanMenu() {
     HomeTab *home = win_->home();
     const QList<HomeTab::FanInfo> fans = home->fanInfo(true);
     if (fans.isEmpty()) return;
-    QMenu *fm = menu_->addMenu(areaIcon(glyph::FAN, theme::FG_DIM, "checklist"), tr("Fans"));
+    QMenu *fm = menu_->addMenu(areaIcon(glyph::FAN, "checklist"), tr("Fans"));
     const bool maxMode = home->fansMaxMode();
     fm->menuAction()->setProperty(TrayMenu::VALUE, maxMode ? tr("Max") : std::any_of(fans.begin(), fans.end(), [](const auto &f) { return f.target > 0; })
                                                                           ? QString() : std::any_of(fans.begin(), fans.end(), [](const auto &f) { return f.target < 0; }) ? tr("Unknown") : tr("Auto"));
@@ -1085,11 +1072,11 @@ void Tray::addWindowEntries() {
         notify(tr("Safe mode"), tr("Resetting to safe defaults…"));
         win_->runSafeMode();
     });
-    QAction *window = menu_->addAction(areaIcon(glyph::WINDOW, theme::FG_DIM, "globe"), win_->isVisible() && !win_->isMinimized() ? tr("Hide window") : tr("Show window"));
+    QAction *window = menu_->addAction(areaIcon(glyph::WINDOW, "globe"), win_->isVisible() && !win_->isMinimized() ? tr("Hide window") : tr("Show window"));
     window->setProperty(TrayMenu::FOOTER, true);
     window->setProperty(TrayMenu::CLOSES, true);
     connect(window, &QAction::triggered, this, &Tray::toggleWindow);
-    QAction *quit = menu_->addAction(areaIcon(glyph::QUIT, theme::FG_DIM, "bug"), tr("Quit"));
+    QAction *quit = menu_->addAction(areaIcon(glyph::QUIT, "bug"), tr("Quit"));
     quit->setProperty(TrayMenu::FOOTER, true);
     quit->setProperty(TrayMenu::CLOSES, true);
     connect(quit, &QAction::triggered, this, [this] {

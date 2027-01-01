@@ -82,8 +82,7 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
     outer->setContentsMargins(0, 0, 0, 0);
     auto *frame = new QGroupBox(tr("GPU Test"));
     glyphs::title(frame, "gpu");
-    const bool card = theme::experimentalEnabled();  // one of three equal cards (testcard.h)
-    frame->setObjectName(card ? QStringLiteral("box_grey") : QStringLiteral("box_green"));
+    frame->setObjectName(QStringLiteral("box_grey"));
     outer->addWidget(frame);
     auto *root = new QVBoxLayout(frame);
 
@@ -106,7 +105,7 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
             .toHtmlEscaped()));
     intro->setWordWrap(true);
     root->addWidget(intro);
-    if (card) testcard::head(root, QStringLiteral("dgpu"), intro,
+    testcard::head(root, QStringLiteral("dgpu"), intro,
                              tr("VRAM: after a memory clock change. Core: after a curve change. Save your work first: an unstable curve can freeze the machine."));
     klogNote_ = new QLabel(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::MUTED,
         tr("The kernel log is not readable without a password here, so GPU errors are not counted during the test; "
@@ -119,11 +118,9 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
     row->addWidget(new QLabel(tr("GPU")));
     device_ = new QComboBox;
     row->addWidget(device_, 1);
-    if (card) {
-        device_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        device_->setMinimumContentsLength(12);
-        row->addWidget(new QLabel(tr("Test")));
-    }
+    device_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    device_->setMinimumContentsLength(12);
+    row->addWidget(new QLabel(tr("Test")));
     mode_ = new QComboBox;
     mode_->addItem(tr("VRAM"), static_cast<int>(gpustress::Mode::Vram));
     mode_->addItem(tr("Core"), static_cast<int>(gpustress::Mode::Core));
@@ -215,7 +212,7 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
     results_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
     results_->setMaximumHeight(160);
     root->addWidget(results_);
-    if (card) testcard::form(root, row, status_);
+    testcard::form(root, row, status_);
 
     ticker_ = new QTimer(this);  // only while a test runs
     ticker_->setInterval(1000);
@@ -583,7 +580,7 @@ void GpuStressBox::fill() {
         it->setForeground(7, QColor(QLatin1String(color)));
         results_->addTopLevelItem(it);
     }
-    results_->setVisible(!theme::experimentalEnabled() && !all.isEmpty());  // Experimental: CurvePage's joint table
+    results_->setVisible(false);  // Experimental: CurvePage's joint table
     Q_EMIT resultsChanged();
 }
 

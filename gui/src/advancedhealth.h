@@ -79,7 +79,6 @@ private:
     void setBusy(bool busy);
     void populateChecks(const QString &preferred = {});
     QComboBox *section_;
-    QWidget *symptoms_ = nullptr;         // Classic: the page of symptoms, which a report replaces
     healthboard::Deck *deck_ = nullptr;  // Experimental: the symptoms over the report
     int symptom_ = -1;
     bool incidentReport_ = false;
@@ -102,6 +101,5 @@ private:
     QPlainTextEdit *note_;
     QJsonObject lastEvidence_;
     QPushButton *related_ = nullptr;
-    QPushButton *allSymptoms_ = nullptr;
     std::function<QString(const QString &)> targetLabel_;
 };

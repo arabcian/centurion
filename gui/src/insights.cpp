@@ -342,15 +342,6 @@ QWidget *capabilityPage(QWidget *parent) {
     auto *refresh = new QPushButton(QObject::tr("Scan capabilities"));
     glyphs::button(refresh, "sync");
     auto *view = new outputtables::View;
-    if (!theme::experimentalEnabled()) {
-        v->addWidget(intro);
-        v->addWidget(view, 1);
-        v->addWidget(refresh);
-        const auto scan = [view] { view->setTables({}, capabilities().join(QLatin1Char('\n'))); };
-        QObject::connect(refresh, &QPushButton::clicked, page, scan);
-        scan();
-        return page;
-    }
     v->setContentsMargins(theme::GAP_S, theme::GAP_XS, theme::GAP_S, theme::GAP_XS);
     v->setSpacing(theme::GAP_S);
     refresh->setToolTip(intro->text());  // the line above the page says what it answers

@@ -83,8 +83,7 @@ ReportPreview::ReportPreview(const QJsonObject &preview, const QString &snapshot
     split->addWidget(text_);
     split->setStretchFactor(0, 1);
     split->setStretchFactor(1, 3);
-    workspace::rememberSplitter(split, workspace::key(theme::experimentalEnabled(),
-                                                       QStringLiteral("health/report-preview/splitter")));
+    workspace::rememberSplitter(split, workspace::key(QStringLiteral("health/report-preview/splitter")));
     v->addWidget(split, 1);
     auto *searchLayout = new QHBoxLayout;
     auto *search = new QLineEdit;

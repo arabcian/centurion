@@ -1,5 +1,5 @@
 #pragma once
-// Home → Preferences (Classic: Appearance): the windows that choose a theme, check its contrast, edit the palette and set the fonts.
+// Home → Preferences: the windows that choose a theme, check its contrast, edit the palette and set the fonts.
 #include <QString>
 
 class QWidget;

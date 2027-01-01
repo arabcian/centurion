@@ -48,18 +48,12 @@ static const Component COMPONENTS[] = {
 
 HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
     auto *layout = new QVBoxLayout(this);
-    const bool experimental = theme::experimentalEnabled();
-    if (experimental) {
-        layout->setContentsMargins(theme::GAP_S, theme::GAP_XS, theme::GAP_S, theme::GAP_XS);
-        layout->setSpacing(theme::GAP_XS);
-    } else {
-        layout->setContentsMargins(8, 7, 8, 7);
-    }
+    layout->setContentsMargins(theme::GAP_S, theme::GAP_XS, theme::GAP_S, theme::GAP_XS);
+    layout->setSpacing(theme::GAP_XS);
     auto *row = new QHBoxLayout;
     auto *filterRow = new QHBoxLayout;
     scan_ = new QPushButton(tr("Scan this boot"));
     glyphs::button(scan_, "lens");
-    if (!experimental) row->addWidget(scan_);
     component_ = new QComboBox;
     component_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     component_->setMinimumContentsLength(12);
@@ -70,13 +64,11 @@ HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
     glyphs::button(nextFinding_, "notice");
     nextFinding_->hide();
     row->addWidget(nextFinding_);
-    if (!experimental) layout->addLayout(row);
-    status_ = experimental ? new pageparts::Line : new QLabel;
+    status_ = new pageparts::Line;
     status_->setText(tr("Scan once to check all components. Select a component to read its report."));
     status_->setWordWrap(true);
     status_->setAlignment(Qt::AlignLeft | Qt::AlignTop);  // before a scan it is the only content: keep it under the button
     status_->setProperty("role", "muted");
-    if (!experimental) layout->addWidget(status_);
     focus_ = new QComboBox;
     focus_->setEditable(true);
     focus_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -85,7 +77,6 @@ HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
     focus_->setAccessibleName(tr("Filter all reports"));
     focus_->lineEdit()->setPlaceholderText(tr("Filter all reports by CPU, PCI address or error code…"));
     focus_->lineEdit()->setClearButtonEnabled(true);
-    if (!experimental) layout->addWidget(focus_);
     reports_ = new QStackedWidget;
     for (const Component &c : COMPONENTS) {
         auto *view = new DiagReportView;
@@ -97,57 +88,50 @@ HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
         component_->setItemData(component_->count() - 1, QString::fromLatin1(c.code), Qt::ToolTipRole);
     }
     static constexpr const char *pictures[] = {"cores", "terminal", "memory", "link", "disk", "folder", "card", "display", "temp", "usb", "audio", "wifi", "chip"};
-    if (experimental) {
-        // The components stand around the emblem that scans them; before a scan one of them starts it with its report chosen.
-        QList<std::pair<QString, QString>> subjects;
-        for (int i = 0; i < component_->count(); ++i) {
-            component_->setItemIcon(i, glyphs::icon(QString::fromLatin1(pictures[i])));
-            subjects.append({QString::fromLatin1(pictures[i]), component_->itemText(i)});
-        }
-        deck_ = new healthboard::Deck(subjects, tr("Nothing scanned yet"), QString(), scan_);
-        status_->setAlignment(Qt::AlignCenter);
-        deck_->note()->hide();
-        deck_->say(tr("Nothing scanned yet"), {});
-        for (int i = 0; i < subjects.size(); ++i) {
-            deck_->cells().at(i)->setCheckable(true);
-            connect(deck_->cells().at(i), &QPushButton::clicked, this, [this, i] { choose(i); });
-        }
-        auto *page = new QWidget;
-        auto *column = new QVBoxLayout(page);
-        column->setContentsMargins(0, 0, 0, 0);
-        column->setSpacing(theme::GAP_S);
-        // Guided checks has its group picker here; the board starts at the same height on both tabs.
-        status_->setFixedHeight(pageparts::HEAD_ROW);
-        column->addWidget(status_);
-        column->addWidget(deck_);
-        // Under it the report of the chosen one, with the filter over all reports.
-        auto *panel = new QFrame;
-        panel->setObjectName(QStringLiteral("healthRail"));
-        auto *inside = new QVBoxLayout(panel);
-        inside->setContentsMargins(16, 10, 16, 10);
-        inside->setSpacing(theme::GAP_S);
-        component_->setParent(panel);  // the cells choose; it only keeps the choice
-        filterRow->addWidget(focus_, 1);
-        filterRow->addWidget(nextFinding_);
-        inside->addLayout(filterRow);
-        inside->addWidget(reports_, 1);
-        panel->setMinimumHeight(270);
-        column->addWidget(panel, 1);
-        auto *scroll = new QScrollArea;
-        scroll->setFrameShape(QFrame::NoFrame);
-        scroll->setWidgetResizable(true);
-        scroll->setWidget(page);
-        pageparts::even(scroll);
-        layout->addWidget(scroll, 1);
-    } else {
-        delete filterRow;
-        layout->addWidget(reports_, 1);
+    // The components stand around the emblem that scans them; before a scan one of them starts it with its report chosen.
+    QList<std::pair<QString, QString>> subjects;
+    for (int i = 0; i < component_->count(); ++i) {
+        component_->setItemIcon(i, glyphs::icon(QString::fromLatin1(pictures[i])));
+        subjects.append({QString::fromLatin1(pictures[i]), component_->itemText(i)});
     }
+    deck_ = new healthboard::Deck(subjects, tr("Nothing scanned yet"), QString(), scan_);
+    status_->setAlignment(Qt::AlignCenter);
+    deck_->note()->hide();
+    deck_->say(tr("Nothing scanned yet"), {});
+    for (int i = 0; i < subjects.size(); ++i) {
+        deck_->cells().at(i)->setCheckable(true);
+        connect(deck_->cells().at(i), &QPushButton::clicked, this, [this, i] { choose(i); });
+    }
+    auto *page = new QWidget;
+    auto *column = new QVBoxLayout(page);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(theme::GAP_S);
+    // Guided checks has its group picker here; the board starts at the same height on both tabs.
+    status_->setFixedHeight(pageparts::HEAD_ROW);
+    column->addWidget(status_);
+    column->addWidget(deck_);
+    // Under it the report of the chosen one, with the filter over all reports.
+    auto *panel = new QFrame;
+    panel->setObjectName(QStringLiteral("healthRail"));
+    auto *inside = new QVBoxLayout(panel);
+    inside->setContentsMargins(16, 10, 16, 10);
+    inside->setSpacing(theme::GAP_S);
+    component_->setParent(panel);  // the cells choose; it only keeps the choice
+    filterRow->addWidget(focus_, 1);
+    filterRow->addWidget(nextFinding_);
+    inside->addLayout(filterRow);
+    inside->addWidget(reports_, 1);
+    panel->setMinimumHeight(270);
+    column->addWidget(panel, 1);
+    auto *scroll = new QScrollArea;
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setWidget(page);
+    pageparts::even(scroll);
+    layout->addWidget(scroll, 1);
     // Keep filters and export controls out of the way until there is evidence to inspect.
-    if (!experimental) reports_->hide();
     focus_->hide();
     component_->hide();
-    if (!experimental) layout->setAlignment(Qt::AlignTop);
     connect(component_, &QComboBox::currentIndexChanged, reports_, &QStackedWidget::setCurrentIndex);
     if (deck_) connect(component_, &QComboBox::currentIndexChanged, this, [this] { syncDeck(); });
     connect(nextFinding_, &QPushButton::clicked, this, [this] {

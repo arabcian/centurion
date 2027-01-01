@@ -334,7 +334,7 @@ int main(int argc, char **argv) {
     CHECK(pendingOp == QStringLiteral("reset"));
     reply(ok);
     CHECK(!tab.trialActive());
-    if (pendingReply) reply(ok);
+    if (pendingReply) reply(ok);  // status read
 
     // A quit signal ends a running trial and waits for the reset.
     a.apply();
@@ -346,6 +346,16 @@ int main(int argc, char **argv) {
     if (pendingReply) reply(ok);  // status read
     CHECK(a.shutdown());
 
+    // hwphint rules after the first have no widgets and are kept.
+    const QJsonObject rule{{"mode", "switch"}, {"load_hint", "performance"}, {"normal_hint", "balance_performance"},
+                           {"load", QJsonObject{{"multi", true}, {"threshold", 0.8}}}};
+    QJsonObject second = rule;
+    second["load_hint"] = "balance_power";
+    a.load({{"hwphint", QJsonArray{rule, second}}});
+    CHECK(a.profile().value("hwphint").toArray().size() == 2);
+    CHECK(a.profile().value("hwphint").toArray().at(1).toObject() == second);
+    a.load({});
+    CHECK(a.profile().value("hwphint").toArray().isEmpty());
     a.trial()->findChild<QCheckBox *>()->setChecked(false);
     return profiles();
 }

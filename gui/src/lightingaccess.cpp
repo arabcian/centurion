@@ -42,22 +42,20 @@ void LightingAccess::release() {
 }
 
 QWidget *LightingAccess::controls(QWidget *parent) {
-    const bool studio = theme::experimentalEnabled();
     // Experimental: one line beside the section names instead of a panel of its own.
-    QWidget *box = studio ? new QWidget(parent) : new QGroupBox(tr("Keyboard lighting access"), parent);
-    if (studio) box->setAccessibleName(tr("Keyboard lighting access"));
-    else glyphs::title(static_cast<QGroupBox *>(box), "keyboard");
+    QWidget *box = new QWidget(parent);
+    box->setAccessibleName(tr("Keyboard lighting access"));
     auto *row = new QHBoxLayout(box);
-    if (studio) { row->setContentsMargins(0, 0, 0, 0); row->setSpacing(theme::GAP_M); }
-    QLabel *status = studio ? new pageparts::Note(300) : new QLabel(box);
+    row->setContentsMargins(0, 0, 0, 0); row->setSpacing(theme::GAP_M);
+    QLabel *status = new pageparts::Note(300);
     status->setTextFormat(Qt::PlainText);
     status->setWordWrap(true);
-    auto *mark = studio ? new QLabel(box) : nullptr;
+    auto *mark = new QLabel(box);
     if (mark) row->addWidget(mark);
     auto *toggle = new QPushButton(box);
-    row->addWidget(status, studio ? 0 : 1);
+    row->addWidget(status, 0);
     row->addWidget(toggle);
-    if (studio) row->addStretch(1);
+    row->addStretch(1);
     connect(toggle, &QPushButton::clicked, this, [this] {
         if (granted_) release();
         else grant();

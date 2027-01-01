@@ -172,7 +172,7 @@ KlogPage::KlogPage(QWidget *parent) : QWidget(parent) {
     for (const auto *key : {"xid","gsp","mce","aer","lockup","d3cold","amdgpu","nvme","fs","igpu","wifi","thermal","oom","oops"})
     {
         kind_->addItem(QString::fromLatin1(key).toUpper(),QString::fromLatin1(key));
-        if (theme::experimentalEnabled()) kind_->setItemIcon(kind_->count() - 1, glyphs::icon(glyphs::eventKind(QString::fromLatin1(key))));
+        kind_->setItemIcon(kind_->count() - 1, glyphs::icon(glyphs::eventKind(QString::fromLatin1(key))));
     }
     glyphs::items(kind_, {"list"});
     kind_->addItem(tr("Unclassified"),QStringLiteral("unclassified"));
@@ -219,17 +219,15 @@ KlogPage::KlogPage(QWidget *parent) : QWidget(parent) {
     info_->setWordWrap(true);
     info_->setProperty("role", "muted");
     v->addWidget(info_);
-    if (theme::experimentalEnabled()) {
-        using namespace pageparts;
-        centred({about, filterInfo_, info_});
-        filter_->setFixedWidth(420);
-        filter_->setProperty("pill", true);
-        bClear->setObjectName(QStringLiteral("btnDanger"));
-        v->addWidget(about);
-        v->insertWidget(0, (new ActionBar(strip({scope_, level_}), filter_, strip({bPresets, typedToggle})))->bare(HEAD_ROW));
-        v->insertWidget(1, (new ActionBar(nullptr, new FoldRow({group_, onlyNew_, showMuted_, follow_}), nullptr))->bare());
-        finish(v, new ActionBar(bClear, new Keys(bCopy, primary(bRefresh), bSave), bOpen));
-    }
+    using namespace pageparts;
+    centred({about, filterInfo_, info_});
+    filter_->setFixedWidth(420);
+    filter_->setProperty("pill", true);
+    bClear->setObjectName(QStringLiteral("btnDanger"));
+    v->addWidget(about);
+    v->insertWidget(0, (new ActionBar(strip({scope_, level_}), filter_, strip({bPresets, typedToggle})))->bare(HEAD_ROW));
+    v->insertWidget(1, (new ActionBar(nullptr, new FoldRow({group_, onlyNew_, showMuted_, follow_}), nullptr))->bare());
+    finish(v, new ActionBar(bClear, new Keys(bCopy, primary(bRefresh), bSave), bOpen));
 
     connect(scope_, &QComboBox::currentIndexChanged, this, &KlogPage::render);
     connect(level_, &QComboBox::currentIndexChanged, this, &KlogPage::render);

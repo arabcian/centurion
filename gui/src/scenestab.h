@@ -95,7 +95,6 @@ private:
     SceneTabState *state_;
     QListWidget *list_;
     QWidget *editor_;
-    QGroupBox *editorBox_ = nullptr;  // Classic: the framed editor with the scene's name
     QComboBox *profile_, *cpu_ = nullptr, *gpu_, *tuning_;
     QComboBox *fan_ = nullptr;
     QComboBox *lightProfile_ = nullptr, *lightBright_ = nullptr;  // only with a Spectrum keyboard

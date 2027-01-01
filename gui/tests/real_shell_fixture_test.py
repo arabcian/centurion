@@ -15,7 +15,7 @@ def rejected(call):
 
 with tempfile.TemporaryDirectory() as tmp:
     base=Path(tmp); out=base/'out'; out.mkdir()
-    args=SimpleNamespace(mode='experimental',lang='en',scale='1',size='900x650',theme='graphite',fixture='amd-nvidia')
+    args=SimpleNamespace(lang='en',scale='1',size='900x650',theme='graphite',fixture='amd-nvidia')
     for name in f.FIXTURES:
         args.fixture=name; fake=base/name; fake.mkdir()
         pages=f.fixture(fake,name)
@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as tmp:
     shot='page-00.png'
     image = b'\x89PNG\r\n\x1a\n' + b'x' * (256 * 1024) + b'fixture'
     (out/shot).write_bytes(image)
-    data=dict(schema=1,ok=True,fixture=args.fixture,mode=args.mode,pages=pages,theme=args.theme,scale=args.scale,language=args.lang,requested_size=args.size,health_targets=['page:Overview'],screenshots=[shot])
+    data=dict(schema=1,ok=True,fixture=args.fixture,pages=pages,theme=args.theme,scale=args.scale,language=args.lang,requested_size=args.size,health_targets=['page:Overview'],screenshots=[shot])
     (out/'manifest.json').write_text(json.dumps(data)); assert f.validate(out,args,pages)==data
     baseline=base/'baseline'; baseline.mkdir()
     (baseline/shot).write_bytes(image)

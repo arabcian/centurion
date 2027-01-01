@@ -156,10 +156,9 @@ struct NvidiaTabTestAccess {
         return captions;
     }
     void stopTimer() { t.statsTimer_->stop(); }
-    // Experimental sets the figure large and names only the memory; both modes show the same two numbers.
+    // The figure is large and only the memory is named.
     QString usage() {
         QString text = t.usage_->text();
-        if (!theme::experimentalEnabled()) return text;
         return text == QStringLiteral("—") ? QStringLiteral("GPU — · MEM —") : QStringLiteral("GPU ") + text + QLatin1Char(' ') + t.memoryUse_->text().replace(QStringLiteral("memory"), QStringLiteral("MEM"));
     }
     QString usageTip() { return t.usage_->toolTip(); }
@@ -986,10 +985,9 @@ static int planningWithTests(NvidiaTabTestAccess &a) {
     save("failed.json", bad);
     save("between.json", draftOf(12, 0));
     a.refresh();
-    const bool marks = theme::experimentalEnabled();
-    if (marks) CHECK(waitFor([&] { return a.profile("tested").contains(QStringLiteral("·")); }, 3000));  // compared off the GUI thread
-    CHECK(a.profile("tested").endsWith(marks ? "tested · pass evidence" : "tested"));
-    CHECK(a.profile("failed").endsWith(marks ? "failed · failure evidence" : "failed"));
+    CHECK(waitFor([&] { return a.profile("tested").contains(QStringLiteral("·")); }, 3000));  // compared off the GUI thread
+    CHECK(a.profile("tested").endsWith("tested · pass evidence"));
+    CHECK(a.profile("failed").endsWith("failed · failure evidence"));
     CHECK(a.profile("between").endsWith("between"));
     for (const char *name : {"tested.json", "failed.json", "between.json", "centurion/gpustress.json", "journal"}) QFile::remove(dir + '/' + name);
     a.refresh();
@@ -1136,18 +1134,11 @@ static int widget() {
         }
         return QString();
     };
-    if (theme::experimentalEnabled()) {
-        // The bubble beside the point says it all: no tooltip opens over it.
-        CHECK(tipAt(draft[100]).isEmpty());
-        CHECK(w.notes(100) == QStringList({QStringLiteral("Base 2415 MHz · offset -15 MHz"),
-                                           QStringLiteral("Last read 2400 MHz · difference 0 MHz")}));
-        CHECK(w.notes(0).first() == QStringLiteral("Base 210 MHz · offset 0 MHz"));
-    } else {
-        const auto tip = tipAt(draft[100]);
-        CHECK(tip == QStringLiteral("#100 · 950 mV · draft 2400 MHz\nBase 2415 MHz · offset -15 MHz\nLast read 2400 MHz · difference 0 MHz"));
-        CHECK(tipAt(draft[0]).startsWith("#0 · 450 mV · draft 210 MHz\nBase 210 MHz · offset 0 MHz"));
-        CHECK(tipAt(draft[126]).startsWith("#126 · 1080 mV · draft 2400 MHz"));
-    }
+    // The bubble beside the point says it all: no tooltip opens over it.
+    CHECK(tipAt(draft[100]).isEmpty());
+    CHECK(w.notes(100) == QStringList({QStringLiteral("Base 2415 MHz · offset -15 MHz"),
+                                       QStringLiteral("Last read 2400 MHz · difference 0 MHz")}));
+    CHECK(w.notes(0).first() == QStringLiteral("Base 210 MHz · offset 0 MHz"));
     QToolTip::hideText();
     QHelpEvent empty(QEvent::ToolTip, QPoint(3, 3), curve.mapToGlobal(QPoint(3, 3)));
     QApplication::sendEvent(&curve, &empty);
@@ -1937,7 +1928,6 @@ int main(int argc, char **argv) {
     QTranslator translation;
     if (steadyOnly || shrinkOnly || editOnly) {
         theme::apply(app);
-        CHECK(theme::experimentalEnabled());
         if (const QString qm = qEnvironmentVariable("CENTURION_TEST_QM"); !qm.isEmpty()) {
             CHECK(translation.load(qm));
             app.installTranslator(&translation);

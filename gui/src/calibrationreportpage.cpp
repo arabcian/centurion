@@ -41,12 +41,10 @@ QTableWidget *table(const QStringList &columns,QWidget *parent=nullptr) {
     t->verticalHeader()->hide();
     t->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     t->horizontalHeader()->setStretchLastSection(true);
-    if(theme::experimentalEnabled()) {
-        t->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);  // whole column names
-        t->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft|Qt::AlignVCenter);
-        t->setStyleSheet(CELLS);
-        t->setShowGrid(false);t->setAlternatingRowColors(true);
-    }
+    t->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);  // whole column names
+    t->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft|Qt::AlignVCenter);
+    t->setStyleSheet(CELLS);
+    t->setShowGrid(false);t->setAlternatingRowColors(true);
     return t;
 }
 void append(QTableWidget *table,const QStringList &cells) {
@@ -75,19 +73,15 @@ QString words(const QJsonValue &v) {
     return v.isDouble()?QString::number(v.toDouble(),'g',5):v.isNull()?QStringLiteral("—"):v.toVariant().toString();
 }
 QString compact(const QJsonValue &v) {
-    if(theme::experimentalEnabled())return words(v);
-    if(v.isObject())return QString::fromUtf8(QJsonDocument(v.toObject()).toJson(QJsonDocument::Indented)).trimmed();
-    if(v.isArray())return QString::fromUtf8(QJsonDocument(v.toArray()).toJson(QJsonDocument::Compact));
-    return v.toVariant().toString();
+    return words(v);
 }
 }
-bool CalibrationReportPage::hasHeightForWidth() const { return !theme::experimentalEnabled() && QWidget::hasHeightForWidth(); }
+bool CalibrationReportPage::hasHeightForWidth() const { return false; }
 QSize CalibrationReportPage::sizeHint() const {
     const QSize full=QWidget::sizeHint();
-    return theme::experimentalEnabled()?QSize(full.width(),minimumHeight()):full;
+    return QSize(full.width(),minimumHeight());
 }
 static QString phaseName(const QString &key) {
-    if(!theme::experimentalEnabled())return key;
     if(key=="idle")return CalibrationReportPage::tr("Idle");
     if(key=="load")return CalibrationReportPage::tr("Load");
     if(key=="io")return CalibrationReportPage::tr("Storage");
@@ -210,7 +204,7 @@ CalibrationReportPage::CalibrationReportPage(QWidget *parent,QString program,Tak
     planRows_=table({tr("Phase"),tr("Setting"),tr("Reference"),tr("Values"),tr("Estimated seconds"),tr("Coverage / reason")});layout->addWidget(planRows_,2);
     connect(refresh_,&QPushButton::clicked,this,[this]{request(false);requestParked();});
     connect(planButton_,&QPushButton::clicked,this,[this]{tabs_->setCurrentIndex(tabs_->count()-1);request(true);});
-    if(theme::experimentalEnabled())arrangeStudio();
+    arrangeStudio();
     displayEffects();
     QTimer::singleShot(0,this,[this]{request(false);requestParked();});
 }
@@ -486,7 +480,6 @@ void CalibrationReportPage::displayParked(const QJsonObject &r){
         parked_->item(row,0)->setData(Qt::UserRole,o.value("key"));
         for(int c=0;c<parked_->columnCount();++c)parked_->item(row,c)->setToolTip(c==0?o.value("key").toString():parked_->item(row,c)->text());
     }
-    if(!theme::experimentalEnabled())parked_->resizeColumnsToContents();
     QStringList note;
     if(r.value("signature_status").toString()!=QLatin1String("current"))note<<signatureState(r);
     note<<(parked_->rowCount()?tr("%n setting(s) left out.",nullptr,parked_->rowCount())
@@ -572,10 +565,8 @@ void CalibrationReportPage::displayReport(const QJsonObject &r){
         for(const auto &v:records){
             const auto o=v.toObject();QStringList cells;for(const auto &key:keys)cells<<value(o.value(key));append(t,cells);
             QString record=compact(v);
-            if(theme::experimentalEnabled()){
-                QStringList fields;for(auto it=o.begin();it!=o.end();++it)fields<<it.key()+QStringLiteral(": ")+words(it.value());
-                record=fields.join(QLatin1Char('\n'));
-            }
+            QStringList fields;for(auto it=o.begin();it!=o.end();++it)fields<<it.key()+QStringLiteral(": ")+words(it.value());
+            record=fields.join(QLatin1Char('\n'));
             if(auto *item=t->item(t->rowCount()-1,0))item->setData(Qt::UserRole,record);
         }
         // Every refill uses items' immutable detail data; no stale capture.
@@ -655,7 +646,7 @@ void CalibrationReportPage::displayVerifyResult(const QJsonObject &r){
     QVector<ForestChart::Estimate> measured;
     for(const auto &key:keys){
         const auto x=calibrationreport::pairedInterval(intervals.value(key));
-        QStringList cells{theme::experimentalEnabled()?objectiveName(key):key};
+        QStringList cells{objectiveName(key)};
         if(x)cells<<QString::number(x->mean,'g',6)<<QString::number(x->se,'g',6)
             <<QString::number(x->lo,'g',6)<<QString::number(x->hi,'g',6)<<QString::number(x->level*100,'g',5)+"%"<<QString::number(x->blocks);
         else {
@@ -678,8 +669,7 @@ void CalibrationReportPage::displayEffects(){
     QJsonObject phase;
     for(const auto &v:report_.value("phases").toArray())if(v.toObject().value("phase").toString()==phase_->currentData().toString()){phase=v.toObject();break;}
     auto rows=calibrationreport::effects(phase.value("effects").toArray(),objective_->currentIndex(),filter_->text().trimmed());
-    if(theme::experimentalEnabled())  // what is decided first, and the largest of it on top
-        std::stable_sort(rows.begin(),rows.end(),[](const auto &a,const auto &b){
+    std::stable_sort(rows.begin(),rows.end(),[](const auto &a,const auto &b){
             const auto clear=[](const auto &e){return e.estimate.lo>0||e.estimate.hi<0;};
             return clear(a)!=clear(b)?clear(a):std::abs(a.estimate.mean)>std::abs(b.estimate.mean);
         });
@@ -712,7 +702,7 @@ void CalibrationReportPage::displayEffects(){
     }
     double scale=0.0;
     for(const auto &r:rows)scale=std::max({scale,std::abs(r.estimate.lo),std::abs(r.estimate.hi)});
-    if(theme::experimentalEnabled())scale=ForestChart::readableScale(estimates);
+    scale=ForestChart::readableScale(estimates);
     forest_->setEstimates(estimates,scale);
 }
 void CalibrationReportPage::displayBaselines(){
@@ -730,15 +720,12 @@ void CalibrationReportPage::displayBaselines(){
     QVector<LineChart::Point> medians,noise;
     for(const auto &p:calibrationreport::baselineSeries(records,phase,metric)){
         const auto sd=p.sd?QString::number(*p.sd,'g',5):tr("Unknown");
-        if(theme::experimentalEnabled())
-            medians.push_back({double(p.t),p.median,day(p.t),false,tr("session %1").arg(value(p.session))+(p.sd?QStringLiteral(" · ± ")+sd:QString()),p.sd.value_or(0)});
-        else medians.push_back({double(p.t),p.median,tr("%1 · session %2 · median %3 ± %4").arg(date(p.t),value(p.session),QString::number(p.median,'g',5),sd)});
+        medians.push_back({double(p.t),p.median,day(p.t),false,tr("session %1").arg(value(p.session))+(p.sd?QStringLiteral(" · ± ")+sd:QString()),p.sd.value_or(0)});
         const auto shift=calibrationreport::shiftRecorded(quality,p.session,phase);
         append(baselines_,{date(p.t),value(p.session),QString::number(p.median,'g',5),sd,value(p.src),value(p.cx),shift?state(*shift):tr("Unknown")});
     }
     for(const auto &p:calibrationreport::noiseSeries(quality,phase,noiseObjective_->currentIndex()))
-        if(theme::experimentalEnabled())noise.push_back({double(p.t),100.0*p.noise,day(p.t),false,tr("session %1").arg(value(p.session))});
-        else noise.push_back({double(p.t),100.0*p.noise,tr("%1 · session %2 · noise %3%").arg(date(p.t),value(p.session),QString::number(100.0*p.noise,'g',3))});
+        noise.push_back({double(p.t),100.0*p.noise,day(p.t),false,tr("session %1").arg(value(p.session))});
     baselines_->resizeColumnsToContents();
     baselineChart_->setPoints(medians,QString(),QStringLiteral("median"));
     noiseChart_->setPoints(noise,QStringLiteral("%"),QStringLiteral("noise_percent"));

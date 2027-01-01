@@ -48,7 +48,6 @@ UndervoltDialog::UndervoltDialog(const Input &in, QWidget *parent) : QDialog(par
     setObjectName(QStringLiteral("undervoltPlanner"));
     setWindowTitle(tr("Undervolt planner"));
     resize(1160, 680);
-    const bool studio = theme::experimentalEnabled();
     auto *layout = new QVBoxLayout(this);
     layout->setSpacing(theme::GAP_M);
 
@@ -70,8 +69,7 @@ UndervoltDialog::UndervoltDialog(const Input &in, QWidget *parent) : QDialog(par
             else clock_->setValue(mhz);
         });
     }
-    QWidget *goals = studio ? static_cast<QWidget *>(pageparts::rail({goals_[0], goals_[1], goals_[2]}))
-                            : pageparts::strip({goals_[0], goals_[1], goals_[2]});
+    QWidget *goals = static_cast<QWidget *>(pageparts::rail({goals_[0], goals_[1], goals_[2]}));
     clock_ = new QSpinBox;
     const int peak = uvplan::goalClock(in_.base, in_.start, Goal::Speed);
     clock_->setRange(int(in_.base.value(in_.start).y()), peak);
@@ -138,7 +136,7 @@ UndervoltDialog::UndervoltDialog(const Input &in, QWidget *parent) : QDialog(par
                                "then open the planner again. It remembers what passed and what failed."));
     note->setWordWrap(true);
     note->setProperty("role", "muted");
-    if (studio) note->setAlignment(Qt::AlignCenter);
+    note->setAlignment(Qt::AlignCenter);
     layout->addWidget(note);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     accept_ = buttons->button(QDialogButtonBox::Ok);

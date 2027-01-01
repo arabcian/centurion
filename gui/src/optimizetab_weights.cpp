@@ -191,24 +191,13 @@ void OptimizeTab::showAutotuneWeights() {
     dlg.setObjectName(QStringLiteral("autotuneWeights"));
     dlg.setWindowTitle(tr("Weights and thresholds — %1").arg(autoGoal_->currentText()));
     auto *form = new QFormLayout(&dlg);
-    if (studio_) {
-        dlg.setWindowTitle(tr("Weights and thresholds — %1").arg(autoGoal_->currentText()));
-        form->setHorizontalSpacing(24);
-        form->setVerticalSpacing(10);
-        auto *intro = muted(tr("How much each of these counts when Autotune chooses between two values. 0 leaves it out, 1 is normal, higher counts more. The numbers are kept for this goal only."));
-        intro->setWordWrap(true);
-        intro->setMinimumWidth(560);
-        form->addRow(intro);
-    } else form->addRow(muted(tr("0 = ignore this objective, 1 = the goal's normal emphasis, up to 3.\n"
-                                      "Stability cannot go below 0.5. Saved per goal.\n"
-                                      "Storage: how much the calibrated disk benchmarks count (Storage rows, dirty window);\n"
-                                      "their latency/throughput/power/footprint are weighed with the weights above times this.\n"
-                                      "Load share (0-1): how much the calibration's loaded-machine phase (memory short, half the CPUs busy)\n"
-                                      "counts against the quiet-machine phase. Left at the defaults, footprint, storage and load share\n"
-                                      "lean towards what this machine's recorded history shows (see the report's notes).\n"
-                                      "Heat share (0-1): how much the calibration's heat-soaked runs count (long games and builds run hot).\n"
-                                      "GPU budget (0-1): credit CPU power savings as GPU clock where the GPU takes what the CPU leaves\n"
-                                      "(NVIDIA Dynamic Boost; gaming only).")));
+    dlg.setWindowTitle(tr("Weights and thresholds — %1").arg(autoGoal_->currentText()));
+    form->setHorizontalSpacing(24);
+    form->setVerticalSpacing(10);
+    auto *intro = muted(tr("How much each of these counts when Autotune chooses between two values. 0 leaves it out, 1 is normal, higher counts more. The numbers are kept for this goal only."));
+    intro->setWordWrap(true);
+    intro->setMinimumWidth(560);
+    form->addRow(intro);
     const auto savedMargins = decisionmargins::settings();
     auto *marginHint = muted(tr("Win thresholds apply to all goals. Lower values accept smaller score gains and may be more sensitive to noise; safety checks still apply."));
     marginHint->setWordWrap(true);
@@ -227,13 +216,11 @@ void OptimizeTab::showAutotuneWeights() {
     auto *estimate = marginBox(tr("Autotune win threshold (estimated)"), QStringLiteral("autotuneEstimateMargin"), "estimate");
     auto *measured = marginBox(tr("Calibration win threshold (measured)"), QStringLiteral("autotuneMeasuredMargin"), "measured");
     QCheckBox *researched = nullptr;
-    if (studio_) {
-        researched = new QCheckBox(tr("Also choose settings on researched estimates"));
-        researched->setObjectName(QStringLiteral("autotuneEstimates"));
-        researched->setToolTip(tr("Some settings show in no benchmark. Autotune then weighs what documentation and published tests say, counts it less the more seldom it shows, and never trades stability for it. Applies to all goals."));
-        researched->setChecked(decisionmargins::estimates());
-        form->addRow(researched);
-    }
+    researched = new QCheckBox(tr("Also choose settings on researched estimates"));
+    researched->setObjectName(QStringLiteral("autotuneEstimates"));
+    researched->setToolTip(tr("Some settings show in no benchmark. Autotune then weighs what documentation and published tests say, counts it less the more seldom it shows, and never trades stability for it. Applies to all goals."));
+    researched->setChecked(decisionmargins::estimates());
+    form->addRow(researched);
     const QStringList labels = {tr("Latency / smoothness"), tr("Throughput"), tr("Power / heat"),
                                 tr("Memory footprint"), tr("Stability"), tr("Storage (I/O) relevance"),
                                 tr("Load share (loaded vs quiet machine)"), tr("Heat share (heat-soaked vs cool)"),
@@ -252,56 +239,23 @@ void OptimizeTab::showAutotuneWeights() {
         b->setDecimals(2);
         const auto saved=cur.value(WEIGHT_KEYS[i]);
         b->setValue(saved.isDouble() && calibrationmath::validWeight(i,saved.toDouble()) ? saved.toDouble() : def[i]);
-        if (studio_) {
-            auto *about = new QWidget;
-            auto *lines = new QVBoxLayout(about);
-            lines->setContentsMargins(0, 0, 0, 0);
-            lines->setSpacing(1);
-            lines->addWidget(new QLabel(labels[i]));
-            QString text = plain[i];
-            if (qAbs(eff[i] - def[i]) > 1e-6) text += QLatin1Char(' ') + tr("Left at %1, the history of this computer makes it %2.").arg(QLocale().toString(def[i], 'f', 2), QLocale().toString(eff[i], 'f', 2));
-            auto *detail = muted(text);
-            detail->setWordWrap(true);
-            detail->setFixedWidth(480);
-            detail->ensurePolished();
-            detail->setMinimumHeight(detail->heightForWidth(480));  // the form gives a label one height for every width
-            detail->setToolTip(effWhy.value(QLatin1String(WEIGHT_KEYS[i])).toString());
-            lines->addWidget(detail);
-            b->setAccessibleName(labels[i]);
-            b->setMinimumWidth(96);
-            form->addRow(about, b);
-            boxes << b;
-            continue;
-        }
-        auto *row = new QWidget;
-        auto *h = new QHBoxLayout(row);
-        h->setContentsMargins(0, 0, 0, 0);
-        h->addWidget(b);
-        auto *meter = new QProgressBar;
-        meter->setRange(0, int(b->maximum() * 100));
-        meter->setValue(qRound(b->value() * 100));
-        meter->setTextVisible(false);
-        meter->setAccessibleName(labels[i]);
-        meter->setToolTip(tr("Configured weight relative to its allowed maximum; not a measured performance effect."));
-        connect(b, &QDoubleSpinBox::valueChanged, meter, [meter](double value) { meter->setValue(qRound(value * 100)); });
-        h->addWidget(meter, 1);
-        auto *effective = new QLabel;
-        effective->setTextFormat(Qt::PlainText);
-        auto updateEffective = [b,effective,i,def,eff,effectiveKnown] {
-            const auto value=calibrationmath::effectiveWeight(i,b->value(),def[i],eff[i]);
-            if (!value || (qAbs(b->value()-def[i])<=1e-6 && !effectiveKnown.at(i))) effective->setText(tr("Effective weight: unknown"));
-            else effective->setText(tr("Effective preview: %1 / %2").arg(*value,0,'g',12).arg(calibrationmath::high(i),0,'g',12));
-        };
-        connect(b,&QDoubleSpinBox::valueChanged,effective,updateEffective); updateEffective();
-        h->addWidget(effective);
-        if (qAbs(eff[i] - def[i]) > 1e-6) {
-            auto *hint = muted(tr("default %1 → in effect %2").arg(def[i], 0, 'f', 2).arg(eff[i], 0, 'f', 2));
-            const QString why = effWhy.value(QLatin1String(WEIGHT_KEYS[i])).toString();
-            hint->setToolTip(why);
-            b->setToolTip(why);
-            h->addWidget(hint, 1);
-        }
-        form->addRow(labels[i], row);
+        auto *about = new QWidget;
+        auto *lines = new QVBoxLayout(about);
+        lines->setContentsMargins(0, 0, 0, 0);
+        lines->setSpacing(1);
+        lines->addWidget(new QLabel(labels[i]));
+        QString text = plain[i];
+        if (qAbs(eff[i] - def[i]) > 1e-6) text += QLatin1Char(' ') + tr("Left at %1, the history of this computer makes it %2.").arg(QLocale().toString(def[i], 'f', 2), QLocale().toString(eff[i], 'f', 2));
+        auto *detail = muted(text);
+        detail->setWordWrap(true);
+        detail->setFixedWidth(480);
+        detail->ensurePolished();
+        detail->setMinimumHeight(detail->heightForWidth(480));  // the form gives a label one height for every width
+        detail->setToolTip(effWhy.value(QLatin1String(WEIGHT_KEYS[i])).toString());
+        lines->addWidget(detail);
+        b->setAccessibleName(labels[i]);
+        b->setMinimumWidth(96);
+        form->addRow(about, b);
         boxes << b;
     }
     auto *compareWeights=new QPushButton(tr("Compare Weight Profiles…")); form->addRow(compareWeights);
@@ -341,5 +295,5 @@ void OptimizeTab::showAutotuneWeights() {
         showStatus(tr("Win thresholds saved; run Autotune again to use them."), theme::OK, 6000);
     } else showStatus(custom ? tr("Custom weights saved for %1; run Autotune to use them.").arg(autoGoal_->currentText())
                       : tr("%1 uses its default weights.").arg(autoGoal_->currentText()), theme::OK, 6000);
-    if (studio_) studio_->optionsChanged();
+    studio_->optionsChanged();
 }

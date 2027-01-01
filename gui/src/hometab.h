@@ -42,7 +42,6 @@ public:
     ~HomeTab() override;
     void setSceneEngine(SceneEngine *eng);  // pause banner
     /// Health → Overview's worst level: a small badge in the header (hidden for -1 = no reading yet).
-    void setHealthLevel(int level);
 
     /// `translated = false` gives the English name (the MangoHud overlay stays English).
     static QString profileLabel(const QString &profile, bool translated = true);
@@ -126,7 +125,6 @@ private:
     explicit HomeTab(Isolated) { readWhenShown(); }
 #endif
     QVector<std::function<void()>> onFirstShow_;  // helper reads deferred until the tab is first shown
-    QLabel *healthBadge_ = nullptr;
     experimentalui::TemperaturePlot *temperaturePlot_ = nullptr;
     std::shared_ptr<experimentalui::TemperatureLog> temperatureLog_;
     std::function<void()> temperatureSummary_;  ///< the numbers over the open chart

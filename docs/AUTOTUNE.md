@@ -90,7 +90,7 @@ workqueue scope), repairs of the safety audit, and the roles of the cores in a g
 together (BBR and fq, the swap rows, the two HDA rows) stay or go together.
 
 **Changing the goal.** Applying a preset, a scene or the proposal takes back what it does not name. For the other ways
-(*Apply checked* in the Classic look, a preset for a game) the plan does it itself: a live value that is held by an
+(a preset for a game) the plan does it itself: a live value that is held by an
 earlier Autotune plan in `autotune-history.jsonl`, and that this goal has no use for, goes back to its boot value. A
 value no plan ever held is yours and is left alone. Without a boot value (no boot-guard snapshot) nothing can be taken
 back, unless this goal's own rule names another value.

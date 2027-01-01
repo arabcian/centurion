@@ -87,7 +87,7 @@ static QString lastCurvesText(const QJsonObject &c) {
     return p.join(QStringLiteral("; "));
 }
 
-BootPage::BootPage(QWidget *parent) : QWidget(parent), studio_(theme::experimentalEnabled()) {
+BootPage::BootPage(QWidget *parent) : QWidget(parent) {
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(8, 6, 8, 6);
     root->setSpacing(6);
@@ -145,8 +145,7 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent), studio_(theme::experiment
     root->addWidget(highlightBar_);
 
     auto *tools = new QHBoxLayout;
-    if (!studio_) tools->addWidget(new QLabel(tr("Show:")));
-    filter_ = studio_ ? new homeparts::SegmentCombo : new QComboBox;
+    filter_ = new homeparts::SegmentCombo;
     filter_->addItem(tr("All boots"), QStringLiteral("all"));
     filter_->addItem(tr("Unclean only"), QStringLiteral("unclean"));
     filter_->addItem(tr("With kernel events"), QStringLiteral("events"));
@@ -175,9 +174,8 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent), studio_(theme::experiment
     menu->addAction(tr("Save report…"), this, &BootPage::saveReport);
     exportButton->setMenu(menu);
     tools->addWidget(exportButton);
-    if (!theme::experimentalEnabled()) root->addLayout(tools);
 
-    auto *split = split_ = new QSplitter(studio_ ? Qt::Horizontal : Qt::Vertical);
+    auto *split = split_ = new QSplitter(Qt::Horizontal);
     list_ = new QTreeWidget;
     list_->setColumnCount(5);
     list_->setHeaderLabels({tr("Started"), tr("Lasted"), tr("Ended"), tr("Kernel Events"), tr("Curves in Effect")});
@@ -194,14 +192,14 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent), studio_(theme::experiment
     split->setStretchFactor(0, 2);
     split->setStretchFactor(1, 3);
     root->addWidget(split, 1);
-    if (studio_) detail_->hide();
-    const QString stateKey = workspace::key(theme::experimentalEnabled(), QStringLiteral("boot/view"));
+    detail_->hide();
+    const QString stateKey = workspace::key(QStringLiteral("boot/view"));
     const auto saved = workspace::read(stateKey);
     const int filterIndex = filter_->findData(saved.value("filter").toString());
     if (filterIndex >= 0) filter_->setCurrentIndex(filterIndex);
     savedBoot_ = saved.value("boot").toString();
     if (!klogview::fullBootId(savedBoot_)) savedBoot_.clear();
-    workspace::rememberSplitter(split, workspace::key(studio_, studio_ ? QStringLiteral("boot/splitter_h") : QStringLiteral("boot/splitter")));
+    workspace::rememberSplitter(split, workspace::key(QStringLiteral("boot/splitter_h")));
     connect(filter_, &QComboBox::currentIndexChanged, this, [this,stateKey]{
         applyFilter();
         auto state = workspace::read(stateKey); state.insert("filter",filter_->currentData().toString()); workspace::write(stateKey,state);
@@ -226,13 +224,11 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent), studio_(theme::experiment
     hint->setWordWrap(true);
     hint->setProperty("tone", "muted");
     root->addWidget(hint);
-    if (studio_) {
-        delete hint;  // said by the calendar's legend
-        auto *keys = new pageparts::Keys(bKlog_, pageparts::primary(bRefresh), compare);
-        buildStudio(root, panel, settings, keys, exportButton);
-        delete tools;
-        delete top;
-    }
+    delete hint;  // said by the calendar's legend
+    auto *keys = new pageparts::Keys(bKlog_, pageparts::primary(bRefresh), compare);
+    buildStudio(root, panel, settings, keys, exportButton);
+    delete tools;
+    delete top;
 }
 
 // ── Experimental ────────────────────────────────────────────────────────────
@@ -347,7 +343,7 @@ void BootPage::buildStudio(QVBoxLayout *root, QWidget *panel, QWidget *left, QWi
 }
 
 void BootPage::arrangeStudio() {
-    if (!studio_ || !split_) return;
+    if (!split_) return;
     const bool stacked = width() < 1000;
     if (const auto wanted = stacked ? Qt::Vertical : Qt::Horizontal; split_->orientation() != wanted) {
         split_->setOrientation(wanted);
@@ -356,7 +352,7 @@ void BootPage::arrangeStudio() {
     }
     if (!stacked && !split_->property("placed").toBool() && isVisible()) {
         split_->setProperty("placed", true);
-        const QString key = workspace::key(true, QStringLiteral("boot/splitter_h"));
+        const QString key = workspace::key(QStringLiteral("boot/splitter_h"));
         if (!workspace::settings().contains(key)) split_->setSizes({width() * 44 / 100, width() * 56 / 100});
     }
     listCard_->setMinimumSize(220, stacked ? 200 : 150);
@@ -407,7 +403,6 @@ void BootPage::showTotals() {
 }
 
 void BootPage::complain(const QString &why) {
-    if (!studio_) { info_->setText(why); return; }
     complaint_ = why;
     showStrip();
 }
@@ -508,11 +503,10 @@ void BootPage::apply(const QJsonObject &r) {
     list_->blockSignals(true);
     list_->clear();
     QTreeWidgetItem *pick = nullptr, *retained = nullptr;
-    if (studio_) {  // before the rows: their delegate draws from it
-        boots_ = bootmodel::parseAll(boots);
-        rows_->setBoots(boots_);
-        calendar_->setBoots(boots_);
-    }
+    // before the rows: their delegate draws from it
+    boots_ = bootmodel::parseAll(boots);
+    rows_->setBoots(boots_);
+    calendar_->setBoots(boots_);
     const QString prevBoot = r.value(QStringLiteral("previous_unclean")).toObject().value(QStringLiteral("boot")).toString();
     int unclean = 0;
     for (const QJsonValue &v : boots) {
@@ -528,12 +522,10 @@ void BootPage::apply(const QJsonObject &r) {
         it->setData(0, ROLE_BOOT + 1, state);
         it->setData(0, ROLE_BOOT + 2, b.value(QStringLiteral("event_total")).toInt());
         it->setData(0, ROLE_BOOT + 3, !curves.isEmpty());
-        if (studio_) {
-            const bootmodel::Boot &boot = boots_.at(list_->topLevelItemCount());
-            it->setData(0, bootwidgets::Rows::ROLE_INDEX, list_->topLevelItemCount());
-            it->setData(0, Qt::AccessibleTextRole, bootmodel::sentence(boot, QDate::currentDate(), QLocale(i18n::effective())));
-            it->setToolTip(0, curves.isEmpty() ? QString() : curvesText(curves));
-        }
+        const bootmodel::Boot &boot = boots_.at(list_->topLevelItemCount());
+        it->setData(0, bootwidgets::Rows::ROLE_INDEX, list_->topLevelItemCount());
+        it->setData(0, Qt::AccessibleTextRole, bootmodel::sentence(boot, QDate::currentDate(), QLocale(i18n::effective())));
+        it->setToolTip(0, curves.isEmpty() ? QString() : curvesText(curves));
         it->setToolTip(4, tr("Empty: no curve was applied in this boot (stock), or the record is older than the curve journal."));
         const char *c = state == QLatin1String("unclean") ? theme::DANGER : state == QLatin1String("running") ? theme::OK
                         : state == QLatin1String("unknown") ? theme::MUTED : nullptr;
@@ -559,8 +551,7 @@ void BootPage::apply(const QJsonObject &r) {
     applyFilter();
     applyHighlight(selectHighlight_);
     selectHighlight_ = false;
-    if (studio_) { showTotals(); showStrip(); }
-    else patterns_->setText(patterns(false));
+    showTotals(); showStrip();
     if (retainedMatches != 1) retained = nullptr;
     if (retained && !retained->isHidden()) list_->setCurrentItem(retained);
     else if (pick && !pick->isHidden()) list_->setCurrentItem(pick);
@@ -583,12 +574,11 @@ void BootPage::apply(const QJsonObject &r) {
 
 void BootPage::showDetail() {
     auto *it = list_->currentItem();
-    if (!it || it->isHidden()) { bKlog_->setEnabled(false); detail_->clear(); if (studio_) showStory(); return; }
+    if (!it || it->isHidden()) { bKlog_->setEnabled(false); detail_->clear(); showStory(); return; }
     const QString id = it->data(0, ROLE_BOOT).toString();
     bKlog_->setEnabled(klogview::fullBootId(id));
     bKlog_->setToolTip(tr("Open exact boot UUID records; legacy tags are separate candidates."));
-    if (studio_) showStory();
-    else detail_->setPlainText(detailText(id));
+    showStory();
 }
 
 QString BootPage::currentBoot() const {
@@ -724,19 +714,17 @@ void BootPage::applyFilter() {
         else if (mode == QLatin1String("curves")) show = it->data(0, ROLE_BOOT + 3).toBool();
         it->setHidden(!show);
     }
-    if (studio_) {
-        QSet<QString> ids;
-        for (int i = 0; i < list_->topLevelItemCount(); ++i) if (!list_->topLevelItem(i)->isHidden()) ids.insert(list_->topLevelItem(i)->data(0, ROLE_BOOT).toString());
-        calendar_->setShown(ids);
-        noMatch_->setVisible(ids.isEmpty() && list_->topLevelItemCount());
-        list_->setVisible(noMatch_->isHidden());
-    }
+    QSet<QString> ids;
+    for (int i = 0; i < list_->topLevelItemCount(); ++i) if (!list_->topLevelItem(i)->isHidden()) ids.insert(list_->topLevelItem(i)->data(0, ROLE_BOOT).toString());
+    calendar_->setShown(ids);
+    noMatch_->setVisible(ids.isEmpty() && list_->topLevelItemCount());
+    list_->setVisible(noMatch_->isHidden());
     if (!list_->currentItem() || list_->currentItem()->isHidden()) {
         QTreeWidgetItem *first = nullptr;
         for (int i = 0; i < list_->topLevelItemCount() && !first; ++i)
             if (!list_->topLevelItem(i)->isHidden()) first = list_->topLevelItem(i);
         list_->setCurrentItem(first);   // none: the detail of a hidden boot must not stay on screen
-        if (!first) { bKlog_->setEnabled(false); detail_->setPlainText(list_->topLevelItemCount() ? tr("No recorded boot matches this filter.") : QString()); if (studio_) showStory(); }
+        if (!first) { bKlog_->setEnabled(false); detail_->setPlainText(list_->topLevelItemCount() ? tr("No recorded boot matches this filter.") : QString()); showStory(); }
     }
 }
 
@@ -764,16 +752,16 @@ void BootPage::applyHighlight(bool select) {
         const QString id = it->data(0, ROLE_BOOT).toString();
         const bool on = !id.isEmpty() && highlight_.contains(id);
         for (int c = 0; c < list_->columnCount(); ++c) it->setBackground(c, on ? QBrush(tint) : QBrush());
-        if (studio_) it->setData(0, bootwidgets::Rows::ROLE_MARKED, on);
+        it->setData(0, bootwidgets::Rows::ROLE_MARKED, on);
         if (on) { ++shown; if (!first) first = it; }
     }
-    highlightBar_->setVisible(!studio_ && !highlight_.isEmpty());
-    if (highlight_.isEmpty()) { if (studio_) showStrip(); return; }
+    highlightBar_->setVisible(false);
+    if (highlight_.isEmpty()) { showStrip(); return; }
     QString text = tr("%1 boot(s) highlighted: %2").arg(shown).arg(highlightWhy_);
     if (shown < highlight_.size() && list_->topLevelItemCount())
         text += QLatin1Char(' ') + tr("(%1 no longer in the recorded history)").arg(highlight_.size() - shown);
     highlightText_->setText(text);
-    if (studio_) showStrip();
+    showStrip();
     if (select && first) {
         list_->setCurrentItem(first);
         list_->scrollToItem(first, QAbstractItemView::PositionAtCenter);
@@ -887,7 +875,7 @@ QString BootPage::compareBoots(const QJsonObject &before, const QJsonObject &aft
 void BootPage::compareSelectedBoots() {
     QDialog dlg(this); dlg.setObjectName(QStringLiteral("compareBoots")); dlg.setWindowTitle(tr("Compare boots")); dlg.resize(800, 620);
     auto *layout = new QVBoxLayout(&dlg);
-    auto *before = studio_ ? new pageparts::Choice : new QComboBox; auto *after = studio_ ? new pageparts::Choice : new QComboBox;
+    auto *before = new pageparts::Choice; auto *after = new pageparts::Choice;
     // Freeze the visible records; a subsequent helper refresh cannot replace one of the selected boots.
     QMap<QString, QJsonObject> captured;
     QSet<QString> duplicate;
@@ -942,42 +930,40 @@ void BootPage::compareSelectedBoots() {
     QTreeWidget *table = nullptr;
     QCheckBox *onlyChanged = nullptr;
     QLabel *said = nullptr;
-    if (studio_) {
-        while (QLayoutItem *item = layout->takeAt(0)) { if (auto *label = qobject_cast<QLabel *>(item->widget())) delete label; delete item; }
-        detail->hide();
-        dlg.resize(900, 660);
-        auto *choice = new QHBoxLayout;
-        auto *arrow = new QLabel(QStringLiteral("→"));
-        for (QComboBox *box : {before, after}) {
-            for (int i = 0; i < box->count(); ++i) {
-                const auto id = box->itemData(i).toString();
-                box->setItemData(i, id, Qt::ToolTipRole);
-                box->setItemText(i, bootmodel::sentence(bootmodel::parse(captured.value(id)), QDate::currentDate(), QLocale(i18n::effective())));
-            }
-            box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    while (QLayoutItem *item = layout->takeAt(0)) { if (auto *label = qobject_cast<QLabel *>(item->widget())) delete label; delete item; }
+    detail->hide();
+    dlg.resize(900, 660);
+    auto *choice = new QHBoxLayout;
+    auto *arrow = new QLabel(QStringLiteral("→"));
+    for (QComboBox *box : {before, after}) {
+        for (int i = 0; i < box->count(); ++i) {
+            const auto id = box->itemData(i).toString();
+            box->setItemData(i, id, Qt::ToolTipRole);
+            box->setItemText(i, bootmodel::sentence(bootmodel::parse(captured.value(id)), QDate::currentDate(), QLocale(i18n::effective())));
         }
-        before->setAccessibleName(tr("Before"));
-        after->setAccessibleName(tr("After"));
-        choice->addWidget(before, 1);
-        choice->addWidget(arrow);
-        choice->addWidget(after, 1);
-        layout->addLayout(choice);
-        onlyChanged = new QCheckBox(tr("Only differences"));
-        onlyChanged->setChecked(true);
-        layout->addWidget(onlyChanged);
-        table = new QTreeWidget;
-        table->setHeaderLabels({QString(), tr("Before"), tr("After")});
-        table->setRootIsDecorated(false);
-        table->setUniformRowHeights(true);
-        table->setSelectionMode(QAbstractItemView::ExtendedSelection);
-        layout->addWidget(table, 1);
-        said = cards::remark();
-        layout->addWidget(said);
+        box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     }
+    before->setAccessibleName(tr("Before"));
+    after->setAccessibleName(tr("After"));
+    choice->addWidget(before, 1);
+    choice->addWidget(arrow);
+    choice->addWidget(after, 1);
+    layout->addLayout(choice);
+    onlyChanged = new QCheckBox(tr("Only differences"));
+    onlyChanged->setChecked(true);
+    layout->addWidget(onlyChanged);
+    table = new QTreeWidget;
+    table->setHeaderLabels({QString(), tr("Before"), tr("After")});
+    table->setRootIsDecorated(false);
+    table->setUniformRowHeights(true);
+    table->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    layout->addWidget(table, 1);
+    said = cards::remark();
+    layout->addWidget(said);
     if (before->count() > 1) before->setCurrentIndex(1);
     if (const auto *row = list_->currentItem(); row && !row->isHidden()) after->setCurrentIndex(qMax(0, after->findData(row->data(0, ROLE_BOOT))));
     // The boot before the chosen one stands beside it.
-    if (studio_ && after->currentIndex() + 1 < before->count()) before->setCurrentIndex(after->currentIndex() + 1);
+    if (after->currentIndex() + 1 < before->count()) before->setCurrentIndex(after->currentIndex() + 1);
     auto update = [=, this] {
         const QString a = before->currentData().toString(), b = after->currentData().toString();
         if (table) {

@@ -19,8 +19,4 @@ inline bool split(const std::vector<int> &values, int count) {
     return count >= 2 && count <= 16 && values.size() == static_cast<std::size_t>(count) &&
         std::all_of(values.begin(), values.end(), [](int v){return v > 0 && v <= 100000;});
 }
-inline int panelColumns(int width, int required, int previous, int visible) {
-    const long long threshold = 2LL * std::max(0, required) + 12 + (previous == 1 ? 24 : 0);
-    return visible > 1 && width >= threshold ? 2 : 1;
-}
 }

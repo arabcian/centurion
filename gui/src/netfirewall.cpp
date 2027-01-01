@@ -248,12 +248,10 @@ FirewallTab::FirewallTab(QWidget *parent) : QWidget(parent) {
     note->setWordWrap(true);
     v->addWidget(note);
 
-    if (theme::experimentalEnabled()) {
-        using namespace pageparts;
-        auto *policies = new FoldRow({enabled_, strip({inName, inbound_}), strip({outName, outbound_}), pingIn_, pingOut_});
-        tablePage(v, (new ActionBar(nullptr, policies, nullptr))->bare(HEAD_ROW), {info_, note},
-                  new ActionBar(strip({bDel, bUp, bDown, pin}), new Keys(bEdit, primary(bAdd), bToggle), strip({diff, impact, bCheck})));
-    }
+    using namespace pageparts;
+    auto *policies = new FoldRow({enabled_, strip({inName, inbound_}), strip({outName, outbound_}), pingIn_, pingOut_});
+    tablePage(v, (new ActionBar(nullptr, policies, nullptr))->bare(HEAD_ROW), {info_, note},
+              new ActionBar(strip({bDel, bUp, bDown, pin}), new Keys(bEdit, primary(bAdd), bToggle), strip({diff, impact, bCheck})));
 
     connect(enabled_, &QCheckBox::clicked, this, [this](bool on) {
         const auto revision = fw_;

@@ -84,16 +84,12 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     outer->setSpacing(6);
     // Experimental: the history and the three tests are pages of one tab row, each with the full height.
     auto *tests = new QTabWidget;
-    auto *root = outer;
-    if (theme::experimentalEnabled()) {
-        tests->setDocumentMode(!theme::experimentalEnabled());
-        auto *history = new QWidget;
-        root = new QVBoxLayout(history);
-        root->setContentsMargins(0, theme::GAP_S, 0, 0);
-        root->setSpacing(6);
-        tests->addTab(history, tr("Curve History"));
-        outer->addWidget(tests);
-    }
+    auto *history = new QWidget;
+    auto *root = new QVBoxLayout(history);
+    root->setContentsMargins(0, theme::GAP_S, 0, 0);
+    root->setSpacing(6);
+    tests->addTab(history, tr("Curve History"));
+    outer->addWidget(tests);
     auto *intro = new QLabel(tr("Each curve the tabs, scenes or game hooks applied, against the kernel errors logged while it was in effect "
         "(Monitor page's saved log). GPU curve ↔ NVIDIA Xid / GSP / D3cold; CPU curve ↔ machine checks and lockups. "
         "A curve that collects errors much faster than stock is the first thing to back off."));
@@ -127,28 +123,23 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     detailValues_ = new outputtables::View;
     detail->addWidget(detailValues_, 3);
     auto *split = new QHBoxLayout;
-    if (theme::experimentalEnabled()) {
-        // Two cards of one width: the list, and what is chosen in it.
-        auto *list = new QGroupBox(tr("Recorded Curves"));
-        glyphs::title(list, "history");
-        auto *inside = new QVBoxLayout(list);
-        table_->setObjectName(QStringLiteral("flatTree"));
-        inside->addWidget(table_);
-        for (QGroupBox *half : {list, detail_}) {
-            half->setMinimumWidth(1);
-            split->addWidget(half, 1);
-        }
-        split->setSpacing(theme::GAP_M);
-        detailText_->setAlignment(Qt::AlignCenter);
-        for (int i = 2; i < 6; ++i) table_->headerItem()->setTextAlignment(i, Qt::AlignCenter);
-        table_->header()->setStretchLastSection(false);
-        table_->header()->setSectionResizeMode(1, QHeaderView::Stretch);
-        table_->header()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
-        vfChart_->setMinimumHeight(180);
-    } else {
-        split->addWidget(table_, 3);
-        split->addWidget(detail_, 2);
+    // Two cards of one width: the list, and what is chosen in it.
+    auto *list = new QGroupBox(tr("Recorded Curves"));
+    glyphs::title(list, "history");
+    auto *inside = new QVBoxLayout(list);
+    table_->setObjectName(QStringLiteral("flatTree"));
+    inside->addWidget(table_);
+    for (QGroupBox *half : {list, detail_}) {
+        half->setMinimumWidth(1);
+        split->addWidget(half, 1);
     }
+    split->setSpacing(theme::GAP_M);
+    detailText_->setAlignment(Qt::AlignCenter);
+    for (int i = 2; i < 6; ++i) table_->headerItem()->setTextAlignment(i, Qt::AlignCenter);
+    table_->header()->setStretchLastSection(false);
+    table_->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+    table_->header()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
+    vfChart_->setMinimumHeight(180);
     root->addLayout(split, 1);
     note_ = new QLabel;
     note_->setWordWrap(true);
@@ -173,23 +164,20 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     row->addWidget(bRefresh);
     root->addLayout(row);
     tests->setIconSize(QSize(18, 18));
-    if (theme::experimentalEnabled()) {
-        using namespace pageparts;
-        centred({intro, note_});
-        glyphs::button(bRefresh, "sync");
-        // What an unticked switch does is said by the switch itself.
-        const QString off = tr("Off: such an error only raises a notification naming the curve.");
-        delete row->itemAt(0)->widget();
-        for (const auto &[box, brief] : {std::pair{gpuReset_, tr("GPU curve back to stock after an Xid")},
-                                         std::pair{cpuReset_, tr("CPU curve back to stock after a machine check")}}) {
-            box->setAccessibleName(box->text());
-            box->setToolTip((box->toolTip().isEmpty() ? box->text() : box->text() + QLatin1Char('\n') + box->toolTip()) + QLatin1Char('\n') + off);
-            box->setText(brief);
-        }
-        root->insertWidget(root->indexOf(note_) + 1, intro);
-        finish(root, new ActionBar(gpuReset_, primary(bRefresh), cpuReset_));
+    using namespace pageparts;
+    centred({intro, note_});
+    glyphs::button(bRefresh, "sync");
+    // What an unticked switch does is said by the switch itself.
+    const QString off = tr("Off: such an error only raises a notification naming the curve.");
+    delete row->itemAt(0)->widget();
+    for (const auto &[box, brief] : {std::pair{gpuReset_, tr("GPU curve back to stock after an Xid")},
+                                     std::pair{cpuReset_, tr("CPU curve back to stock after a machine check")}}) {
+        box->setAccessibleName(box->text());
+        box->setToolTip((box->toolTip().isEmpty() ? box->text() : box->text() + QLatin1Char('\n') + box->toolTip()) + QLatin1Char('\n') + off);
+        box->setText(brief);
     }
-    if (!theme::experimentalEnabled()) root->addWidget(tests, 1);
+    root->insertWidget(root->indexOf(note_) + 1, intro);
+    finish(root, new ActionBar(gpuReset_, primary(bRefresh), cpuReset_));
     const auto cpuBox = [this]() -> QWidget * {
         cpuTest_ = new CpuStressBox;
         cpuTest_->setKernelLog(kernelLive_);
@@ -209,24 +197,14 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
         connect(memTest_, &MemTestBox::alert, this, &CurvePage::alert);
         return memTest_;
     };
-    QWidget *cpuPage = nullptr;
-    LazyWidget *gpuPage = nullptr;  // where the GPU test is
-    if (theme::experimentalEnabled()) {
-        gpuPage = new LazyWidget([this, cpuBox, gpuBox, memoryBox] {
-            auto *cards = new experimentalui::ColumnBox(theme::GAP_S);
-            for (QWidget *box : {cpuBox(), gpuBox(), memoryBox()}) cards->addPart(box);
-            cpuTest_->setEnabled(!privileged::coSearchActive());
-            return testsPage(cards);
-        });
-        tests->addTab(gpuPage, tr("Stability Tests"));
-        glyphs::tabs(tests, {"curve", "load"});
-    } else {
-        cpuPage = new LazyWidget(cpuBox);
-        tests->addTab(cpuPage, experimentalui::navigationIcon(sysinfo::isIntel() ? "Intel Undervolt" : "Ryzen Curve"), CpuStressBox::tr("CPU Test"));
-        gpuPage = new LazyWidget(gpuBox);
-        tests->addTab(gpuPage, experimentalui::navigationIcon(nvidiaOnBus() ? "NVIDIA Curve" : "GPU"), GpuStressBox::tr("GPU Test"));
-        tests->addTab(new LazyWidget(memoryBox), experimentalui::navigationIcon("Memory"), MemTestBox::tr("Memory Test"));
-    }
+    auto *gpuPage = new LazyWidget([this, cpuBox, gpuBox, memoryBox] {
+        auto *cards = new experimentalui::ColumnBox(theme::GAP_S);
+        for (QWidget *box : {cpuBox(), gpuBox(), memoryBox()}) cards->addPart(box);
+        cpuTest_->setEnabled(!privileged::coSearchActive());
+        return testsPage(cards);
+    });
+    tests->addTab(gpuPage, tr("Stability Tests"));
+    glyphs::tabs(tests, {"curve", "load"});
     if (sysinfo::isAmd()) {  // CO Search is for Ryzen
         tests->addTab(new LazyWidget([] { return new CoTestPresetPage; }), tr("CO Search Presets"));
         tests->setTabIcon(tests->count() - 1, glyphs::icon(QStringLiteral("checklist")));
@@ -234,13 +212,10 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     gpuPage->installEventFilter(this);
     tests_ = tests;
     gpuPage_ = gpuPage;
-    auto syncSearch = [this, tests, cpuPage] {
+    auto syncSearch = [this] {
         const bool searching = privileged::coSearchActive();
         const QString reason = searching ? privileged::coSearchUnavailable() : QString();
-        if (cpuPage) {
-            tests->setTabEnabled(tests->indexOf(cpuPage), !searching);
-            tests->setTabToolTip(tests->indexOf(cpuPage), reason);
-        } else if (cpuTest_) {
+        if (cpuTest_) {
             cpuTest_->setEnabled(!searching);
             cpuTest_->setToolTip(reason);
         }
@@ -332,7 +307,7 @@ void CurvePage::showEvent(QShowEvent *e) {
 bool CurvePage::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() == QEvent::Show) {
         static_cast<LazyWidget *>(watched)->content();  // only the GPU test's placeholder is watched
-        refreshGpuTest(!theme::experimentalEnabled());  // Classic: a page of its own, opened for the GPU
+        refreshGpuTest(false);
     }
     return QWidget::eventFilter(watched, event);
 }
@@ -366,16 +341,14 @@ void CurvePage::recompute() {
         const curvehistory::Stat stock = stats.value(g + QStringLiteral("|stock|"));
         if (curvehistory::suspect(s, stock))
             for (int i = 0; i < 6; ++i) item->setForeground(i, QColor(QLatin1String(theme::WARN)));
-        if (theme::experimentalEnabled()) {
-            for (int i = 2; i < 6; ++i) item->setTextAlignment(i, Qt::AlignCenter);
-            for (int i = 0; i < 6; ++i) if (i < 2 || i == 5) item->setToolTip(i, item->text(i));
-            // The one in effect now stands out: it is the one a new error counts against.
-            if (it.key() == inEffect.value(g)) {
-                QFont strong = table_->font();
-                strong.setBold(true);
-                for (int i = 0; i < 6; ++i) item->setFont(i, strong);
-                item->setText(1, tr("%1 · in effect now").arg(item->text(1)));
-            }
+        for (int i = 2; i < 6; ++i) item->setTextAlignment(i, Qt::AlignCenter);
+        for (int i = 0; i < 6; ++i) if (i < 2 || i == 5) item->setToolTip(i, item->text(i));
+        // The one in effect now stands out: it is the one a new error counts against.
+        if (it.key() == inEffect.value(g)) {
+            QFont strong = table_->font();
+            strong.setBold(true);
+            for (int i = 0; i < 6; ++i) item->setFont(i, strong);
+            item->setText(1, tr("%1 · in effect now").arg(item->text(1)));
         }
         // The values that were written (newer journal lines): which core had which offset while the errors came.
         item->setData(0, KEY, it.key());
@@ -385,7 +358,7 @@ void CurvePage::recompute() {
         if (it.key() == selected) table_->setCurrentItem(item);
     }
     // Nothing chosen yet: the curve in effect, else the first curve whose values are known.
-    for (int i = 0; theme::experimentalEnabled() && !table_->currentItem() && i < table_->topLevelItemCount(); ++i) {
+    for (int i = 0; !table_->currentItem() && i < table_->topLevelItemCount(); ++i) {
         auto *item = table_->topLevelItem(i);
         if (item->font(0).bold() && item->data(0, VALUES).toJsonValue().isObject()) table_->setCurrentItem(item);
     }

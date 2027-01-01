@@ -192,7 +192,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.gui != 'false' }}
     runs-on: ubuntu-24.04
-    # Every test runs with both looks: experimental draws the rich one, the 0.9.1 line the plain one. The
+    # Every test runs with both drawings of Preferences → Drawing: rich (the default) and plain. The
     # plain run also takes place on a made-up laptop: packages run these tests on real ones.
     strategy:
       fail-fast: false

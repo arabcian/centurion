@@ -11,7 +11,7 @@ This helps most, because a control on a new model needs evidence from that model
 Do not post serial numbers or passwords. A security problem goes through [SECURITY.md](SECURITY.md).
 
 ## Change the code
-1. Branch from `experimental` and open the pull request against `experimental`. `main` is the 0.9.1 line; changes are carried over to it afterwards.
+1. Branch from `experimental` and open the pull request against `experimental`. `main` is the 0.9.x line; changes are carried over to it afterwards.
 2. Run the checks as your own user, not as root:
    ```sh
    scripts/ci-local.sh              # everything

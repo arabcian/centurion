@@ -58,7 +58,7 @@ void trafficcharts::show(QWidget *parent, const TrafficDays &captured, bool vali
     unit->addItem(QStringLiteral("MiB"), 1024 * 1024);
     unit->addItem(QStringLiteral("GiB"), 1024 * 1024 * 1024);
     unit->setToolTip(tr("Binary byte units (1 KiB = 1024 B). Applies to data totals, not connection counts."));
-    const QString unitKey = workspace::key(theme::experimentalEnabled(), QStringLiteral("network/dailyTrafficUnit"));
+    const QString unitKey = workspace::key(QStringLiteral("network/dailyTrafficUnit"));
     const int savedUnit = unit->findText(workspace::settings().value(unitKey, QStringLiteral("B")).toString());
     unit->setCurrentIndex(qMax(0, savedUnit));
     auto *unitLabel = new QLabel(tr("Data unit"));

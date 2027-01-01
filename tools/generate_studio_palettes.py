@@ -5,7 +5,7 @@ Each theme is described by the hue of its surfaces, how much colour they carry, 
 worked out in OKLCH, so that all themes have the same depth and the same readability:
   python3 tools/generate_studio_palettes.py            write the header
   python3 tools/generate_studio_palettes.py --check    fail when the header is not what this file describes
-Classic keeps the palettes in theme.cpp; the ids are shared, so a saved choice works in both interfaces.
+The plain drawing keeps the palettes in theme.cpp; the ids are shared, so a saved choice works in both drawings.
 """
 import math
 import sys
@@ -16,7 +16,7 @@ HEADER = Path(__file__).resolve().parents[1] / 'gui/src/studiopalettes.h'
 # id, name, surface hue (degrees), surface colour (chroma), accent, light
 THEMES = [
     ('graphite', 'Graphite', 255, .020, '#8aaeff', False),
-    # Made for this interface. The ids are those of the pastel palettes that Classic still has.
+    # Made for the rich drawing. The ids are those of the pastel palettes that the plain one still has.
     ('pastel-sea-glass', 'Cyan Grid', 225, .030, '#00e5ff', False),
     ('pastel-sky-cotton', 'Ion Blue', 262, .045, '#3d9bff', False),
     ('pastel-lilac-mist', 'Ultraviolet', 292, .055, '#a77bff', False),

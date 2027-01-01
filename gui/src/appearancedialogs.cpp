@@ -104,7 +104,7 @@ QString appearance::pickTheme(QWidget *parent, const QString &current) {
     QDialog dlg(parent); dlg.setObjectName(QStringLiteral("themeGallery")); dlg.setWindowTitle(tr("Theme Gallery")); dlg.resize(712, 560);
     auto *layout = new QVBoxLayout(&dlg);
     auto *search = new QLineEdit; search->setPlaceholderText(tr("Search themes…")); search->setClearButtonEnabled(true); layout->addWidget(search);
-    auto *family = new QComboBox; family->addItems({tr("All themes"), tr("Dark themes"), tr("Light themes"), theme::experimentalEnabled() ? tr("Futuristic themes") : tr("Pastel themes")}); layout->addWidget(family);
+    auto *family = new QComboBox; family->addItems({tr("All themes"), tr("Dark themes"), tr("Light themes"), tr("Futuristic themes")}); layout->addWidget(family);
     auto *list = new QListWidget; layout->addWidget(list, 1);
     list->setViewMode(QListView::IconMode); list->setMovement(QListView::Static); list->setResizeMode(QListView::Adjust);
     list->setUniformItemSizes(true); list->setMouseTracking(true); list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
@@ -136,7 +136,6 @@ QString appearance::pickTheme(QWidget *parent, const QString &current) {
 void appearance::auditContrast(QWidget *parent, const QString &palette) {
     QDialog dlg(parent); dlg.setObjectName(QStringLiteral("paletteContrastAudit")); dlg.setWindowTitle(tr("Palette Contrast Audit")); dlg.resize(840, 560);
     auto *layout = new QVBoxLayout(&dlg);
-    const bool studio = theme::experimentalEnabled();
     auto *hint = new QLabel(tr("Opaque token-pair audit: 4.5:1 for normal text and 3:1 for indicators. Disabled controls are exempt. Derived gradients, alpha blending and actual rendered controls require separate visual testing."));
     hint->setWordWrap(true); layout->addWidget(hint);
     auto *picker = new QComboBox; picker->addItem(tr("All palettes"), QString());
@@ -157,20 +156,15 @@ void appearance::auditContrast(QWidget *parent, const QString &palette) {
     showAll->setAutoDefault(false);
     QObject::connect(showAll, &QPushButton::clicked, onlyFail, [onlyFail] { onlyFail->setChecked(false); });
     fineColumn->addStretch(1);
-    if (studio) fineColumn->addWidget(new dials::GlyphTile(QStringLiteral("ok"), 56), 0, Qt::AlignHCenter);
+    fineColumn->addWidget(new dials::GlyphTile(QStringLiteral("ok"), 56), 0, Qt::AlignHCenter);
     fineColumn->addWidget(fineText);
     fineColumn->addWidget(showAll, 0, Qt::AlignHCenter);
     fineColumn->addStretch(1);
     auto *stack = new QStackedWidget; stack->addWidget(table); stack->addWidget(fine);
-    if (studio) {
-        picker->setMinimumWidth(260);
-        layout->addWidget(new pageparts::FoldRow({picker, onlyFail}, theme::GAP_XL), 0, Qt::AlignHCenter);
-        layout->addWidget(tiles);
-        layout->addWidget(stack, 1);
-    } else {
-        tiles->setParent(&dlg); tiles->hide();
-        layout->addWidget(picker); layout->addWidget(stack, 1); layout->addWidget(onlyFail);
-    }
+    picker->setMinimumWidth(260);
+    layout->addWidget(new pageparts::FoldRow({picker, onlyFail}, theme::GAP_XL), 0, Qt::AlignHCenter);
+    layout->addWidget(tiles);
+    layout->addWidget(stack, 1);
     // Sorted by the number, not by its text: "10.2" stands after "4.5".
     struct Ratio final : QTableWidgetItem {
         explicit Ratio(const QString &text, double value) : QTableWidgetItem(text), value(value) {}
@@ -312,25 +306,19 @@ void appearance::typography(QWidget *parent) {
     auto *sample = new QLabel(tr("Temperature · Fan Speed · Configuration")); sample->setWordWrap(true);
     auto *number = new QLabel(QStringLiteral("0123456789  −125.75  2560 × 1600")); number->setWordWrap(true);
     QLabel *heading = nullptr;
-    if (theme::experimentalEnabled()) {
-        dlg.resize(560, 480);
-        // One line per choice, each with its switch or field in the same column; then what it looks like.
-        auto *fonts = new QGroupBox(tr("Fonts")); glyphs::title(fonts, "sliders"); fonts->setLayout(form);
-        form->setHorizontalSpacing(theme::GAP_XL); form->setVerticalSpacing(theme::GAP_M);
-        form->addRow(tr("Point Size"), points); form->addRow(tr("Interface Font"), family); form->addRow(QString(), system);
-        form->addRow(tr("Numeric Font"), numeric); form->addRow(QString(), mono);
-        layout->addWidget(fonts);
-        auto *preview = new QGroupBox(tr("Preview")); glyphs::title(preview, "lens");
-        auto *lines = new QVBoxLayout(preview); lines->setSpacing(theme::GAP_S);
-        heading = new QLabel(tr("Power Profile"));
-        lines->addStretch(1); for (QLabel *l : {heading, sample, number}) { l->setAlignment(Qt::AlignCenter); lines->addWidget(l); } lines->addStretch(1);
-        layout->addWidget(preview, 1);
-        auto *when = new QLabel(tr("The new fonts are used after a restart of Centurion.")); when->setProperty("role", "muted"); when->setAlignment(Qt::AlignCenter); layout->addWidget(when);
-    } else {
-        layout->addLayout(form);
-        form->addRow(system); form->addRow(tr("Interface Font"), family); form->addRow(tr("Point Size"),points); form->addRow(mono); form->addRow(tr("Numeric Font"),numeric);
-        layout->addWidget(sample); layout->addWidget(number);
-    }
+    dlg.resize(560, 480);
+    // One line per choice, each with its switch or field in the same column; then what it looks like.
+    auto *fonts = new QGroupBox(tr("Fonts")); glyphs::title(fonts, "sliders"); fonts->setLayout(form);
+    form->setHorizontalSpacing(theme::GAP_XL); form->setVerticalSpacing(theme::GAP_M);
+    form->addRow(tr("Point Size"), points); form->addRow(tr("Interface Font"), family); form->addRow(QString(), system);
+    form->addRow(tr("Numeric Font"), numeric); form->addRow(QString(), mono);
+    layout->addWidget(fonts);
+    auto *preview = new QGroupBox(tr("Preview")); glyphs::title(preview, "lens");
+    auto *lines = new QVBoxLayout(preview); lines->setSpacing(theme::GAP_S);
+    heading = new QLabel(tr("Power Profile"));
+    lines->addStretch(1); for (QLabel *l : {heading, sample, number}) { l->setAlignment(Qt::AlignCenter); lines->addWidget(l); } lines->addStretch(1);
+    layout->addWidget(preview, 1);
+    auto *when = new QLabel(tr("The new fonts are used after a restart of Centurion.")); when->setProperty("role", "muted"); when->setAlignment(Qt::AlignCenter); layout->addWidget(when);
     auto refresh = [=] { family->setEnabled(!system->isChecked()); numeric->setEnabled(mono->isChecked()); QFont f = system->isChecked() ? QFontDatabase::systemFont(QFontDatabase::GeneralFont) : family->currentFont(); f.setPointSize(points->value()); sample->setStyleSheet(QStringLiteral("font-size:%1pt;").arg(points->value())); sample->setFont(f); if (heading) { QFont h = f; h.setPointSize(points->value() + 5); h.setWeight(QFont::DemiBold); heading->setStyleSheet(QStringLiteral("font-size:%1pt; font-weight:600;").arg(points->value() + 5)); heading->setFont(h); } QFont n = mono->isChecked() ? numeric->currentFont() : f; n.setPointSize(points->value()); number->setStyleSheet(QStringLiteral("font-size:%1pt;").arg(points->value())); number->setFont(n); };
     QObject::connect(system,&QCheckBox::toggled,&dlg,refresh); QObject::connect(mono,&QCheckBox::toggled,&dlg,refresh); QObject::connect(family,&QFontComboBox::currentFontChanged,&dlg,refresh); QObject::connect(numeric,&QFontComboBox::currentFontChanged,&dlg,refresh); QObject::connect(points,&QSpinBox::valueChanged,&dlg,refresh);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel|QDialogButtonBox::Reset); layout->addWidget(buttons);

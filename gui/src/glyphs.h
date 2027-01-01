@@ -427,7 +427,6 @@ inline QIcon icon(const QString &name, Engine::Look look = Engine::Plain) { retu
 
 /// A picture before a button's text (Experimental); the primary button takes the colour of its text.
 inline void button(QAbstractButton *b, const char *glyph) {
-    if (!theme::experimentalEnabled()) return;
     const auto show = [b, name = QString::fromLatin1(glyph)] {
         b->setIcon(icon(name, b->objectName() == QLatin1String("btnAccent") ? Engine::OnAccent : Engine::Plain));
     };
@@ -454,7 +453,7 @@ inline QString eventKind(const QString &kind) {
 
 /// A picture before the text of a list's cell (Experimental).
 inline void cell(QTreeWidgetItem *item, int column, const QString &name) {
-    if (theme::experimentalEnabled() && !name.isEmpty()) item->setIcon(column, icon(name));
+    if (!name.isEmpty()) item->setIcon(column, icon(name));
 }
 
 /// The tile on its own: in front of a page's, a tool's or a card's name.
@@ -476,7 +475,6 @@ private:
 
 /// One picture per tab, in tab order (Experimental); an empty name leaves a tab as it is.
 inline void tabs(QTabWidget *w, std::initializer_list<const char *> names) {
-    if (!theme::experimentalEnabled()) return;
     int i = 0;
     for (const char *name : names) {
         if (*name && i < w->count()) w->setTabIcon(i, icon(QString::fromLatin1(name)));
@@ -486,7 +484,6 @@ inline void tabs(QTabWidget *w, std::initializer_list<const char *> names) {
 
 /// One picture per entry of a drop-down, in its order (Experimental).
 inline void items(QComboBox *box, std::initializer_list<const char *> names) {
-    if (!theme::experimentalEnabled()) return;
     int i = 0;
     for (const char *name : names) if (i < box->count()) box->setItemIcon(i++, icon(QString::fromLatin1(name)));
 }
@@ -556,6 +553,6 @@ private:
 };
 
 inline void title(QGroupBox *card, const char *glyph) {
-    if (theme::experimentalEnabled()) new CardGlyph(card, QString::fromLatin1(glyph));
+    new CardGlyph(card, QString::fromLatin1(glyph));
 }
 }  // namespace glyphs

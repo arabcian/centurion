@@ -414,7 +414,7 @@ bool WifiChannelChart::event(QEvent *event) {
 
 WifiChannelView::WifiChannelView(QWidget *parent) : QDialog(parent) {
     using namespace pageparts;
-    setObjectName(QStringLiteral("wifiChannelStudio"));  // its size is remembered apart from the classic window's
+    setObjectName(QStringLiteral("wifiChannelStudio"));
     setWindowTitle(tr("Wi-Fi Channel View"));
     resize(1280, 820);
     auto *page = new QVBoxLayout(this);

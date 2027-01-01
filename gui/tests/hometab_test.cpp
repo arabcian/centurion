@@ -488,7 +488,7 @@ static void overviewTest() {
             }
             return used;
         };
-        const int wideColumns = theme::experimentalEnabled() ? 5 : 4;  // Experimental: two on each side of the emblem
+        const int wideColumns = 5;  // two on each side of the emblem
         host.setCurrentWidget(overview);
         until([&] { return bool(reply); });
         std::exchange(reply, {})({{"ok", true}, {"cards", areas}});
@@ -497,7 +497,7 @@ static void overviewTest() {
             return areaScroll->viewport()->width() >= 1100 && usedColumns() == wideColumns &&
                    areaGrid->rowMinimumHeight(0) > 0 && areaGrid->rowMinimumHeight(0) == areaGrid->rowMinimumHeight(1);
         });
-        if (theme::experimentalEnabled()) {
+        {
             auto *emblem = overview->findChild<QFrame *>("healthEmblem");
             auto *sensor = overview->findChild<QLabel *>("healthTemperature");
             CHECK(emblem && sensor);
@@ -1024,8 +1024,7 @@ struct HomeTabTest {
         QTemporaryDir prefs;
         CHECK(prefs.isValid());
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, prefs.path());
-        qputenv("CENTURION_UI", "experimental");
-        QSettings settings(QSettings::IniFormat, QSettings::UserScope, "centurion", "gui");
+            QSettings settings(QSettings::IniFormat, QSettings::UserScope, "centurion", "gui");
         settings.setValue("home/experimentalPanelOrder", QStringList{"power", "monitoring", "hardware", "devices"});
         settings.setValue("home/showMonitoring", false);
         settings.setValue("ui/home_details", 1);
@@ -1063,6 +1062,24 @@ struct HomeTabTest {
         HomeTab home;
         CHECK(home.buttons_.size() == 5 && home.gpuCard_);
         home.livePhase_ = Phase::ReadingDevices;  // keep the fixture independent of worker results
+        // Preferences → Drawing: starts at what is saved (rich by default) and saves the other one; "No" keeps the window as drawn.
+        {
+            auto *drawing = home.findChild<QComboBox *>("graphicsSelector");
+            CHECK(drawing && drawing->count() == 2 && theme::savedRichGraphics() && drawing->currentData().toBool());
+            const bool drawn = theme::richGraphics();
+            const auto choose = [&](bool rich) {
+                QTimer::singleShot(0, [] {
+                    if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) box->button(QMessageBox::No)->click();
+                });
+                drawing->setCurrentIndex(drawing->findData(rich));
+                Q_EMIT drawing->activated(drawing->currentIndex());
+                QCoreApplication::processEvents();
+            };
+            choose(false);
+            CHECK(!theme::savedRichGraphics() && settings.value("ui/graphics") == "plain" && theme::richGraphics() == drawn);
+            choose(true);
+            CHECK(theme::savedRichGraphics() && theme::richGraphics() == drawn);
+        }
         auto *host = home.findChild<QWidget *>("homeWorkspace");
         auto *details = home.findChild<QFrame *>("homeDetailCard");
         auto *tabs = home.findChild<QTabWidget *>("homeDetailTabs");
@@ -2553,7 +2570,6 @@ static void setupWizardTest() {
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root.path());
     QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, root.path());
     qputenv("CENTURION_PGO_TRAIN", "1");
-    qputenv("CENTURION_UI", "experimental");
     qputenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent-centurion-wizard");
     sysinfo::testPower = root.path();
     testCharge = [] { return QString(); };
@@ -2781,38 +2797,29 @@ static void optimizeHistoryTest() {
     const QJsonObject cpu = tab->place();
     CHECK(!cpu.isEmpty() && back->isVisible() && forward->isVisible() && back->isEnabled() && !forward->isEnabled());
     const auto go = [&](QPushButton *key) { CHECK(key->isEnabled()); key->click(); settle(); };
-    const bool studio = theme::experimentalEnabled();
     // At both sides of the key that applies.
     QPushButton *apply = nullptr;
     for (auto *b : tab->findChildren<QPushButton *>(QStringLiteral("btnAccent")))
-        if (b->isVisible() && (studio ? b->parentWidget() == back->parentWidget() : b->text() == QStringLiteral("Apply checked"))) apply = b;
+        if (b->isVisible() && b->parentWidget() == back->parentWidget()) apply = b;
     CHECK(apply);
     const auto x = [&](QWidget *w) { return w->mapTo(tab, QPoint()).x(); };
     CHECK(x(back) + back->width() <= x(apply) && x(apply) + apply->width() <= x(forward));
-    if (studio) CHECK(std::abs(x(apply) + apply->width() / 2 - tab->width() / 2) <= 2);  // the key itself stays on the axis
-    QList<std::function<void()>> steps;
-    if (studio) {
-        const auto page = tab->findChild<optimizestudio::Page *>();
-        CHECK(page);
-        const auto press = [tab](const char *name) {
-            for (auto *key : tab->findChildren<QPushButton *>(QStringLiteral("groupKey"))) if (key->isVisible() && key->text() == QLatin1String(name)) { key->click(); return; }
-            CHECK(!"no such key");
-        };
-        QTabBar *views = nullptr;
-        for (auto *bar : tab->findChildren<QTabBar *>()) if (bar->isVisible() && bar->count() == 4 && bar->tabText(0) == QStringLiteral("Settings")) views = bar;
-        CHECK(views);
-        page->stage(QStringLiteral("cpu.governor"), QStringLiteral("performance"));
-        settle();
-        steps = {[=] { press("Memory"); }, [=] { press("Boot Options"); }, [=] { views->setCurrentIndex(1); }, [=] { press("Calibration"); },
-                 [=] { views->setCurrentIndex(2); press("Mine"); }, [=] { press("Other"); }, [=] { views->setCurrentIndex(3); }, [=] { press("Autotune"); },
-                 [=] { page->reveal(QStringLiteral("vm.swappiness")); }};
-    } else {
-        auto *groups = tab->findChild<QTabWidget *>();
-        CHECK(groups);
-        for (int i = 1; i < groups->count(); ++i) steps << [=] { groups->setCurrentIndex(i); };
-    }
+    CHECK(std::abs(x(apply) + apply->width() / 2 - tab->width() / 2) <= 2);  // the key itself stays on the axis
+    const auto page = tab->findChild<optimizestudio::Page *>();
+    CHECK(page);
+    const auto press = [tab](const char *name) {
+        for (auto *key : tab->findChildren<QPushButton *>(QStringLiteral("groupKey"))) if (key->isVisible() && key->text() == QLatin1String(name)) { key->click(); return; }
+        CHECK(!"no such key");
+    };
+    QTabBar *views = nullptr;
+    for (auto *bar : tab->findChildren<QTabBar *>()) if (bar->isVisible() && bar->count() == 4 && bar->tabText(0) == QStringLiteral("Settings")) views = bar;
+    CHECK(views);
+    page->stage(QStringLiteral("cpu.governor"), QStringLiteral("performance"));
+    settle();
+    const QList<std::function<void()>> steps{[=] { press("Memory"); }, [=] { press("Boot Options"); }, [=] { views->setCurrentIndex(1); }, [=] { press("Calibration"); },
+             [=] { views->setCurrentIndex(2); press("Mine"); }, [=] { press("Other"); }, [=] { views->setCurrentIndex(3); }, [=] { press("Autotune"); },
+                                                [=] { page->reveal(QStringLiteral("vm.swappiness")); }};
     const auto waiting = [&] {
-        if (!studio) return true;
         for (auto *b : tab->findChildren<QPushButton *>()) if (b->isVisible() && b->text().startsWith(QStringLiteral("Apply 1 "))) return true;
         return false;
     };
@@ -3000,9 +3007,6 @@ static void optimizeLazyTest() {
     qputenv("XDG_CONFIG_HOME", root.path().toLocal8Bit());
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root.path());
     QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, root.path());
-    qputenv("CENTURION_UI", "classic");
-    theme::load();
-    theme::apply(*qApp);
     const QString describe = root.filePath(QStringLiteral("describe.json"));
     QFile f(describe);
     CHECK(f.open(QIODevice::WriteOnly));
@@ -3014,41 +3018,9 @@ static void optimizeLazyTest() {
         {"key":"net.somaxconn","group":"Network","home":"network","label":"somaxconn","kind":"int","available":true,"current":"4096","min":1,"max":65535}]})");
     f.close();
     qputenv("CENTURION_TUNE_FAKE", describe.toLocal8Bit());
-    const auto includes = [] {
-        int n = 0;
-        for (QWidget *w : QApplication::allWidgets())
-            if (qobject_cast<QCheckBox *>(w) && w->toolTip() == QStringLiteral("Include in Apply, Save and boot preset")) ++n;
-        return n;
-    };
-    {
-        OptimizeTab tab;
-        CHECK(includes() == 0);  // nothing shown yet
-        tab.resize(900, 700);
-        tab.show();
-        QCoreApplication::processEvents();
-        CHECK(includes() == 1);  // the current page: CPU
-        auto *groups = tab.findChild<QTabWidget *>();
-        CHECK(groups);
-        for (int i = 0; i < groups->count(); ++i)
-            if (groups->tabText(i).startsWith(QStringLiteral("Memory"))) {
-                CHECK(groups->tabText(i) == QStringLiteral("Memory  2"));  // counted before the page exists
-                groups->setCurrentIndex(i);
-            }
-        QCoreApplication::processEvents();
-        CHECK(includes() == 3);
-        QPushButton *changed = nullptr;
-        for (auto *b : tab.findChildren<QPushButton *>()) if (b->text() == QStringLiteral("Changed")) changed = b;
-        CHECK(changed);
-        changed->click();  // every page, the Network tools page too
-        CHECK(includes() == 4);
-        // System tools pages live in Health in the window; here nobody owns them.
-        for (const char *home : {"network", "storage", "kernel"}) delete tab.homePage(QString::fromLatin1(home));
-    }
-    // The Experimental page: the same rule for its rows, and the panel at the right says what the presets set.
-    qputenv("CENTURION_UI", "experimental");
+    // The panel at the right says what the presets set.
     theme::load();
     theme::apply(*qApp);
-    CHECK(theme::experimentalEnabled());
     const auto rows = [] {
         QStringList keys;
         for (QWidget *w : QApplication::allWidgets())
@@ -3628,7 +3600,6 @@ static void miscPageTest() {
 }
 
 static void studioWidgetsTest() {
-    CHECK(theme::experimentalEnabled());
     using Curve = QVector<int>;
     CHECK(fancurve::valid({1, 1, 2, 2, 3, 3, 4, 4, 6, 8}));
     CHECK(!fancurve::valid({1, 1, 2, 2, 3, 3, 4, 2, 6, 8}) && !fancurve::valid({1, 2, 3}) && !fancurve::valid({1, 1, 1, 1, 1, 1, 1, 1, 1, 1}));

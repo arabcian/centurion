@@ -158,7 +158,6 @@ static void attribute(const char *name, int current, int def, int min, int max, 
 static QString shown(const QSpinBox *s) { return s->findChild<QLineEdit *>()->text(); }
 
 static void limits(FwattrTab &f) {
-    const bool studio = theme::experimentalEnabled();
     // Before the first read, and whenever the EC does not answer, no number stands in for the value (FW-09).
     CHECK(shown(row(f, "gpu_nv_ctgp").spin) == "—" && !row(f, "gpu_nv_ctgp").baselineNote->isHidden());
     f.show();
@@ -173,7 +172,7 @@ static void limits(FwattrTab &f) {
     // The budget follows the value that would be sent, not the off-grid one in the box (FW-14).
     row(f, "ppt_pl3_fppt").spin->setValue(103);
     CHECK(f.planned(row(f, "ppt_pl3_fppt")) == 105);
-    if (studio) CHECK(f.waiting_->text().contains("100 → 105"));
+    CHECK(f.waiting_->text().contains("100 → 105"));
     row(f, "ppt_pl3_fppt").spin->setValue(100);
 
     // A single sysfs write renews the time of the reading (FW-12).
@@ -354,11 +353,11 @@ static void limits(FwattrTab &f) {
 
     // The device is gone: nothing of it stays in the bar (FW-13).
     row(f, "ppt_pl1_spl").spin->setValue(80);
-    if (studio) CHECK(!f.waitingCount_->isHidden());
+    CHECK(!f.waitingCount_->isHidden());
     CHECK(QDir(base()).removeRecursively() && QDir(fwattrTestWmiDevices).removeRecursively());
     f.rebuild();
     CHECK(f.rows_.isEmpty());
-    if (studio) CHECK(f.waitingCount_->isHidden() && f.findChild<QLabel *>("fwSource")->text() == base());
+    CHECK(f.waitingCount_->isHidden() && f.findChild<QLabel *>("fwSource")->text() == base());
     idle(f);
 }
 

@@ -89,11 +89,10 @@ QString smuSheet() {
         QWidget#smuTelemetry QHeaderView::section { font-size: %4pt; padding: 0 4px; }
         QFrame#smuLiveIndicator { background: %3; border-radius: 3px; }
     )").arg(theme::BG1, theme::BORDER_SOFT, theme::OK).arg(theme::typographyPreference().points).arg(theme::MUTED)
-        + (theme::experimentalEnabled() ? theme::panelSheet(QStringLiteral("QWidget#smuTelemetry QFrame[smuCard=\"true\"]"))
+        + (theme::panelSheet(QStringLiteral("QWidget#smuTelemetry QFrame[smuCard=\"true\"]"))
               + QStringLiteral("QWidget#smuTelemetry QToolButton#smuGroups { padding: 0 24px 0 12px; min-height: 26px; }"
                                "QWidget#smuTelemetry QToolButton#smuGroups::menu-indicator { subcontrol-origin: padding; subcontrol-position: right center; right: 8px; }"
-                               "QWidget#smuTelemetry QLabel[role=\"telemetryValue\"] { font-size: 14pt; }")
-            : QString());
+                               "QWidget#smuTelemetry QLabel[role=\"telemetryValue\"] { font-size: 14pt; }"));
 }
 
 QFont numberFont() {
@@ -272,9 +271,9 @@ QLabel *mutedLabel(const QString &text) {
 /// Experimental: the page's heading, its state and its controls in one box. The state takes the free middle, so a
 /// message neither floats between the boxes nor moves them.
 QLabel *statusLine() {
-    auto *line = theme::experimentalEnabled() ? new pageparts::Line : new QLabel;
+    auto *line = new pageparts::Line;
     line->setTextFormat(Qt::PlainText);
-    line->setWordWrap(!theme::experimentalEnabled());
+    line->setWordWrap(false);
     return line;
 }
 } // namespace
@@ -320,24 +319,10 @@ void SmuTelemetryTab::build() {
     menu->addAction(menuAction);
     groupButton->setMenu(menu);
 
-    const bool studio = theme::experimentalEnabled();
     status_ = statusLine();
     retry_ = new QPushButton(tr("Retry"));
     retry_->hide();
     connect(retry_, &QPushButton::clicked, this, &SmuTelemetryTab::startStream);
-    if (!studio) {
-        auto *heading = new QHBoxLayout;
-        auto *title = new QLabel(tr("SMU Telemetry"));
-        title->setProperty("smuTitle", true);
-        heading->addWidget(title);
-        heading->addStretch();
-        heading->addWidget(groupButton);
-        root->addLayout(heading);
-        auto *statusRow = new QHBoxLayout;
-        statusRow->addWidget(status_, 1);
-        statusRow->addWidget(retry_);
-        root->addLayout(statusRow);
-    }
 
     scroll_ = new QScrollArea;
     scroll_->setWidgetResizable(true);
@@ -358,7 +343,7 @@ void SmuTelemetryTab::build() {
     const auto hidden = prefs.value(hiddenKey, prefs.value(legacyHiddenKey)).toStringList();
     for (int i = 0; i < GroupCount; ++i) {
         auto *check = new QCheckBox(titles[i], menuContent);
-        const bool fixed = studio && i == Overview;  // the box that holds the Groups button
+        const bool fixed = i == Overview;  // the box that holds the Groups button
         check->setChecked(fixed || !hidden.contains(groupKeys[i]));
         if (fixed) check->hide();
         else options->addWidget(check);
@@ -418,13 +403,11 @@ void SmuTelemetryTab::build() {
     // over every page of the Ryzen tab (RyzenTab) and the clocks in their own card. It is the page's heading there: it
     // stands still over the scrolling cards and cannot be hidden.
     QVBoxLayout *overview = nullptr;
-    auto *overviewHeader = card(Overview, studio ? tr("SMU Telemetry") : titles[Overview], false, &overview);
+    auto *overviewHeader = card(Overview, tr("SMU Telemetry"), false, &overview);
     const QString cpu = sysinfo::cpuModel().value_or(tr("Unknown CPU model"));
     overviewHeader->insertWidget(1, new CpuNameLabel(cpu), 1);
-    if (studio) {
-        overviewHeader->insertWidget(2, status_, 2);
-        overviewHeader->insertWidget(3, retry_);
-    }
+    overviewHeader->insertWidget(2, status_, 2);
+    overviewHeader->insertWidget(3, retry_);
     version_ = mutedLabel({});
     version_->setTextFormat(Qt::PlainText);
     overviewHeader->addWidget(version_);
@@ -443,47 +426,12 @@ void SmuTelemetryTab::build() {
     overviewHeader->addWidget(live_);
     timestamp_ = valueLabel(QStringLiteral("23:59:59"));
     overviewHeader->addWidget(timestamp_);
-    if (studio) {
-        overviewHeader->addWidget(groupButton);
-        auto *box = groups_[Overview].cards.takeFirst();
-        overview->setContentsMargins(gap, 0, gap, 0);
-        overview->setSpacing(0);
-        box->setMinimumHeight(headingHeight);
-        root->insertWidget(0, box);
-    } else {
-        hideButton(overviewHeader, Overview);
-    }
-    tileGrid_ = new QGridLayout;
-    tileGrid_->setSpacing(gap);
-    overview->addLayout(tileGrid_);
-    const struct { const char *caption, *path; int decimals; const char *unit, *example; } tiles[] = {
-        {"Tctl", "limits.tctl.value", 2, "°C", "115.00 °C"}, {"PPT", "limits.ppt_fast.value", 2, "W", "500.00 W"},
-        {"TDC", "limits.tdc.value", 2, "A", "400.00 A"}, {"FCLK", "clocks.fclk", 0, "MHz", "9,999 MHz"},
-        {"UCLK", "clocks.uclk", 0, "MHz", "9,999 MHz"}, {"MCLK", "clocks.mclk", 0, "MHz", "9,999 MHz"},
-    };
-    for (const auto &spec : tiles) {
-        if (theme::experimentalEnabled()) break;
-        auto *frame = new QFrame;
-        frame->setObjectName(QStringLiteral("telemetryReading"));
-        auto *layout = new QVBoxLayout(frame);
-        layout->setContentsMargins(gap, 4, gap, 4);
-        layout->setSpacing(1);
-        auto *caption = mutedLabel(QString::fromUtf8(spec.caption));
-        caption->setAlignment(Qt::AlignCenter);
-        layout->addWidget(caption);
-        auto *value = new QLabel(dash);
-        value->setTextFormat(Qt::PlainText);
-        value->setProperty("role", "telemetryValue");
-        value->setAlignment(Qt::AlignCenter);
-        value->setAccessibleName(caption->text());
-        layout->addWidget(value);
-        frame->ensurePolished();
-        value->ensurePolished();
-        tileMinWidth_ = std::max(tileMinWidth_, value->fontMetrics().horizontalAdvance(
-            QString::fromUtf8(spec.example)) + 2 * gap + 8);
-        tileFrames_.append(frame);
-        tiles_.append({value, QString::fromUtf8(spec.path), QString::fromUtf8(spec.unit), spec.decimals});
-    }
+    overviewHeader->addWidget(groupButton);
+    auto *box = groups_[Overview].cards.takeFirst();
+    overview->setContentsMargins(gap, 0, gap, 0);
+    overview->setSpacing(0);
+    box->setMinimumHeight(headingHeight);
+    root->insertWidget(0, box);
 
     const auto readout = [&](GroupId id, bool candidate, const QStringList &columns, const QStringList &examples,
                              const QList<Line> &lines, bool bars = false) {
@@ -620,14 +568,13 @@ void SmuTelemetryTab::build() {
     auto *rawTitle = new QLabel(tr("Raw PM Table"));
     rawTitle->setProperty("smuTitle", true);
     rawHeading->addWidget(rawTitle);
-    if (!studio) rawHeading->addStretch();
     rawInfo_ = mutedLabel(tr("No sample yet"));
     rawInfo_->setTextFormat(Qt::PlainText);
     rawStatus_ = statusLine();
     rawRetry_ = new QPushButton(tr("Retry"));
     rawRetry_->hide();
     connect(rawRetry_, &QPushButton::clicked, this, &SmuTelemetryTab::startStream);
-    if (studio) {
+    {
         auto *box = new QFrame;
         box->setProperty("smuCard", true);
         box->setLayout(rawHeading);
@@ -637,13 +584,6 @@ void SmuTelemetryTab::build() {
         rawHeading->addWidget(rawRetry_);
         rawHeading->addWidget(rawInfo_);
         rawLayout->addWidget(box);
-    } else {
-        rawHeading->addWidget(rawInfo_);
-        rawLayout->addLayout(rawHeading);
-        auto *rawStatusRow = new QHBoxLayout;
-        rawStatusRow->addWidget(rawStatus_, 1);
-        rawStatusRow->addWidget(rawRetry_);
-        rawLayout->addLayout(rawStatusRow);
     }
     raw_ = new QTableWidget;
     raw_->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -664,7 +604,7 @@ void SmuTelemetryTab::build() {
 
     // The widest card sets the content width; a narrower window scrolls
     // sideways instead of raising the main window's minimum width.
-    int widest = tileMinWidth_ + 2 * gap;
+    int widest = 2 * gap;
     for (int id = Power; id < GroupCount; ++id)
         for (auto *frame : groups_[id].cards) widest = std::max(widest, frame->minimumSizeHint().width());
     content->setMinimumWidth(widest);
@@ -725,16 +665,6 @@ void SmuTelemetryTab::reflow() {
     // or not never changes the plan.
     const int width = std::max(scroll_->width() - style()->pixelMetric(QStyle::PM_ScrollBarExtent),
                                cardRows_->parentWidget()->minimumWidth());
-    const int columns = tileFrames_.isEmpty() ? tileColumns_ : smulayout::tileColumns(int(tileFrames_.size()), tileMinWidth_, width - 2 * gap - 2, gap);
-    if (columns != tileColumns_) {
-        tileColumns_ = columns;
-        for (auto *frame : tileFrames_) tileGrid_->removeWidget(frame);
-        for (int i = 0; i < int(tileFrames_.size()); ++i) {
-            tileGrid_->addWidget(tileFrames_[i], i / columns, i % columns);
-            tileGrid_->setColumnStretch(i, i < columns ? 1 : 0);
-        }
-    }
-
     const auto visible = [this](GroupId id) { return groups_[id].check->isChecked(); };
     // Rows of `cards` from the planner; `used` grows by their height.
     const auto plan = [&](const QList<QWidget *> &cards, int height, int &used) {
@@ -830,8 +760,8 @@ void SmuTelemetryTab::updateGroups() {
 void SmuTelemetryTab::saveGroups() const {
     auto prefs = settings();
     QStringList hidden;
-    const bool keep = theme::experimentalEnabled() && prefs.value(hiddenKey).toStringList().contains(groupKeys[Overview]);
-    for (int i = 0; i < GroupCount; ++i)  // Classic's choice for the overview stays
+    const bool keep = prefs.value(hiddenKey).toStringList().contains(groupKeys[Overview]);
+    for (int i = 0; i < GroupCount; ++i)  // an earlier choice for the overview stays
         if (!groups_[i].check->isChecked() || (keep && i == Overview)) hidden.append(groupKeys[i]);
     if (hidden.isEmpty()) prefs.remove(hiddenKey);
     else prefs.setValue(hiddenKey, hidden);
@@ -1032,12 +962,6 @@ void SmuTelemetryTab::render() {
     }
     sample.insert(QStringLiteral("ratios"), ratios);
     const auto shown = [this](GroupId id) { return groups_[id].check->isChecked(); };
-    if (shown(Overview)) {
-        for (const auto &tile : tiles_)
-            tile.value->setText(display(lookup(sample, tile.path), tile.decimals, tile.unit));
-        if (!tiles_.isEmpty()) tiles_[1].value->setToolTip(tr("PPT Fast limit %1").arg(
-            display(lookup(sample, QStringLiteral("limits.ppt_fast.limit")), 2, QStringLiteral("W"))));
-    }
     for (const auto &readout : readouts_) {
         if (!shown(readout.group)) continue;
         for (int row = 0; row < readout.lines.size(); ++row) {

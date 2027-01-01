@@ -285,7 +285,6 @@ void layout(const QByteArray &od, bool states) {
             const QWidget *table = cell->parentWidget();
             CHECK(qobject_cast<const QGroupBox *>(cell) || cell->geometry().bottom() < table->height());
         }
-        if (!theme::experimentalEnabled()) continue;
         const auto cards = tab.form_->findChildren<QGroupBox *>();
         CHECK(cards.size() == 4);
         const int whole = tab.form_->width();
@@ -322,7 +321,7 @@ void layout(const QByteArray &od, bool states) {
         for (int width : {700, 1000, 1300, 1600}) {
             tab.resize(width, 800);
             QApplication::processEvents();
-            CHECK(tab.grab().save(QStringLiteral("%1/%2-%3-%4.png").arg(shots, theme::experimentalEnabled() ? "exp" : "classic", states ? "polaris" : "rdna3").arg(width)));
+            CHECK(tab.grab().save(QStringLiteral("%1/%2-%3.png").arg(shots, states ? "polaris" : "rdna3").arg(width)));
         }
 }
 }  // namespace

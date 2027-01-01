@@ -15,8 +15,4 @@ struct Card {
 // Rows of card indices in their original order. Cards that are wider than
 // `width` still get a row each.
 QList<QList<int>> rows(const QList<Card> &cards, int width, int gap, int height);
-
-// Columns for `count` equal tiles: the largest divisor of `count` whose
-// tiles are at least `minWidth` wide, so every tile row is full.
-int tileColumns(int count, int minWidth, int width, int gap);
 }

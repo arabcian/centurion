@@ -290,54 +290,8 @@ QString HomeTab::profileLabel(const QString &p, bool translated) {
 
 QString HomeTab::helperPath() { return privileged::helperPath(QStringLiteral("legion-profile-helper")); }
 
-void HomeTab::setHealthLevel(int level) {
-    if (!healthBadge_) return;
-    healthBadge_->setVisible(level >= 0 && !theme::experimentalEnabled());  // there the top bar shows it
-    if (level < 0) return;
-    const char *color = level >= 2 ? theme::DANGER : level == 1 ? theme::WARN : theme::OK;
-    healthBadge_->setText(level >= 2 ? tr("Health: problem found") : level == 1 ? tr("Health: needs a look") : tr("Health: all clear"));
-    healthBadge_->setProperty("healthLevel", level);
-    theme::setSheet(healthBadge_, QStringLiteral("color:%1").arg(QString::fromLatin1(color)));
-    healthBadge_->setToolTip(tr("Health → Overview"));
-}
-
 static QPushButton *profileButton(const QString &label, const QString &profile) {
-    if (theme::experimentalEnabled()) return new homeparts::GemButton(label, pp::meaning(profile));
-    auto *b = new QPushButton(label);
-    b->setCheckable(true);
-    b->setCursor(Qt::PointingHandCursor);
-    b->setIcon(sceneicons::powerIcon(pp::meaning(profile)));  // as in the tray menu and the notifications
-    b->setIconSize(QSize(22, 22));
-    // Rows grow a little into the card's height instead of leaving it empty.
-    b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    b->setMinimumHeight(28);
-    b->setMaximumHeight(38);
-    // The active key is bold, which its size hint does not know: without the room its last letter is cut.
-    const auto reserveBold = [b] {
-        b->ensurePolished();
-        QFont bold = b->font();
-        bold.setWeight(QFont::Bold);
-        const int extra = QFontMetrics(bold).horizontalAdvance(b->text()) - b->fontMetrics().horizontalAdvance(b->text());
-        b->setMinimumWidth(b->sizeHint().width() + std::max(0, extra));
-    };
-    theme::bindPresentation(b, [b, profile, reserveBold] {
-        const QString accent = theme::profileAccent(pp::meaning(profile));
-        const QByteArray a = accent.toLatin1();
-        // A plate per profile with its LED colour on the left edge; the active one is lit
-        // (a wash of its colour fading to the right, a matching hairline frame).
-        b->setStyleSheet(theme::flat(QStringLiteral(
-            "QPushButton { background: %1; color: %2; border: 1px solid %3; border-left: 3px solid %9; border-radius: 7px;"
-            " padding: 3px 12px 3px 10px; font-weight: 500; text-align: left; }"
-            "QPushButton:hover { background: %4; color: %5; border-color: %6; border-left-color: %8; }"
-            "QPushButton:checked { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 %7, stop:0.55 %10, stop:1 %12);"
-            " color: %5; border-color: %11; border-left-color: %8; font-weight: 700; }")
-            .arg(theme::BG2, theme::FG_DIM, theme::BORDER_SOFT, theme::BG3, theme::FG, theme::BORDER,
-                 theme::rgba(a.constData(), 0.30), theme::rgba(a.constData(), 1.0), theme::rgba(a.constData(), 0.45),
-                 theme::rgba(a.constData(), 0.10), theme::rgba(a.constData(), 0.55))
-            .arg(theme::rgba(a.constData(), 0.03))));
-        reserveBold();
-    });
-    return b;
+    return new homeparts::GemButton(label, pp::meaning(profile));
 }
 
 HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler()) {
@@ -346,12 +300,8 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     root->setSpacing(5);
 
     // Header. Experimental: model, health and scene stand in the window's top bar, the two menus beside the tabs.
-    const bool studio = theme::experimentalEnabled();
-    if (studio) {
-        root->setContentsMargins(theme::GAP_S, theme::GAP_S, theme::GAP_S, theme::GAP_XS);
-        root->setSpacing(theme::GAP_S);
-    }
-    QPushButton *preferencesButton = nullptr;
+    root->setContentsMargins(theme::GAP_S, theme::GAP_S, theme::GAP_S, theme::GAP_XS);
+    root->setSpacing(theme::GAP_S);
     auto *title = new pageparts::Line;  // cut with "…" in a narrow window, whole in the tooltip
     title->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     title->setMinimumWidth(170);
@@ -366,16 +316,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     head->addWidget(muted(sub.join("   ·   ")));
     auto *headRow = new QHBoxLayout;
     headRow->addLayout(head, 1);
-    if (studio) for (int i = 0; i < head->count(); ++i) head->itemAt(i)->widget()->hide();
-    healthBadge_ = new QLabel;
-    if (studio) healthBadge_->setParent(this);
-    healthBadge_->setVisible(false);
-    healthBadge_->setProperty("healthLevel", -1);
-    theme::bindPresentation(healthBadge_, [badge=healthBadge_] {
-        const int level=badge->property("healthLevel").toInt();
-        if (level >= 0) theme::setSheet(badge, QStringLiteral("color:%1").arg(level >= 2 ? theme::DANGER : level == 1 ? theme::WARN : theme::OK));
-    });
-    if (!studio) headRow->addWidget(healthBadge_, 0, Qt::AlignVCenter);
+    for (int i = 0; i < head->count(); ++i) head->itemAt(i)->widget()->hide();
     auto *themeBox = new ThemeBox;
     themeBox->setToolTip(tr("Colour theme. Changes take effect immediately without restarting."));
     QPixmap empty(1, 1);
@@ -440,67 +381,54 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     auto *themeLabel = muted(tr("Theme"));
     themeLabel->setWordWrap(false);
     // Preferences stay discoverable without dominating the monitoring surface.
-    QWidget *preferences = nullptr;
     auto *customTheme = new QPushButton(tr("Edit Palette…"));
     connect(customTheme, &QPushButton::clicked, this, [this, themeBox] {
         if (appearance::editPalette(this, themeBox->currentData().toString())) showStatus(tr("Theme applied."), 4000);
     });
-    QFormLayout *preferencesRow = nullptr;
     auto *typography = new QPushButton(tr("Typography…"));
     connect(typography, &QPushButton::clicked, this, [this] { appearance::typography(this); });
-    if (theme::experimentalEnabled()) {
-        preferences = new QWidget;
-        preferencesRow = new QFormLayout(preferences);
-        preferencesRow->setContentsMargins(3, 3, 3, 3);
-        preferencesRow->setSpacing(6);
-        preferencesRow->addRow(themeLabel, themeBox);
-        auto *accentLabel = muted(tr("Accent"));
-        accentLabel->setWordWrap(false);
-        preferencesRow->addRow(accentLabel, accent);
-        preferencesRow->addRow(customTheme);
-        preferencesRow->addRow(themeGallery);
-        preferencesRow->addRow(contrastAudit);
-        preferencesRow->addRow(density);
-        auto *navColors = new QCheckBox(tr("Colored navigation icons"));
-        navColors->setChecked(theme::colorNavIcons());
-        navColors->setToolTip(tr("Give each page icon in the top bar its own color. Off: one neutral color."));
-        connect(navColors, &QCheckBox::toggled, this, [this, navColors](bool on) {
-            if (!theme::saveColorNavIcons(on)) { QSignalBlocker blocker(navColors); navColors->setChecked(!on); showStatus(tr("Could not save the icon color choice."),6000); }
-        });
-        preferencesRow->addRow(navColors);
-        preferencesRow->addRow(typography);
-    } else {
-        headRow->addWidget(themeLabel, 0, Qt::AlignVCenter);
-        headRow->addWidget(themeBox, 0, Qt::AlignVCenter);
-        auto *appearance = new QMenu(this);
-        for (QWidget *w : {accent, static_cast<QWidget *>(customTheme), static_cast<QWidget *>(themeGallery), static_cast<QWidget *>(contrastAudit), static_cast<QWidget *>(density), static_cast<QWidget *>(typography)}) { auto *a = new QWidgetAction(appearance); a->setDefaultWidget(w); appearance->addAction(a); }
-        auto *appearanceButton = new QPushButton(tr("Appearance")); appearanceButton->setMenu(appearance); headRow->addWidget(appearanceButton);
-    }
-    // Both UI modes use the exact same hardware features. Saving the mode
-    // changes only visual presentation and the top-level navigation shell.
-    auto *uiMode = new QComboBox;
-    uiMode->setObjectName(QStringLiteral("uiModeSelector"));
-    uiMode->setToolTip(tr("Choose the original UI or the experimental layout. Applies on restart."));
-    uiMode->addItem(tr("Experimental"), QStringLiteral("experimental"));
-    uiMode->addItem(tr("Classic"), QStringLiteral("classic"));
-    const QString savedMode = uiSettings.value(QStringLiteral("ui/mode"), theme::experimentalEnabled() ? QStringLiteral("experimental") : QStringLiteral("classic")).toString();
-    uiMode->setCurrentIndex(std::max(0, uiMode->findData(savedMode)));
-    connect(uiMode, &QComboBox::activated, this, [this, uiMode](int index) {
-        const bool experimental = uiMode->itemData(index).toString() == QLatin1String("experimental");
-        if (!theme::saveUiMode(experimental)) {
-            showStatus(tr("Could not save the interface mode."), 6000);
+    auto *preferences = new QWidget;
+    auto *preferencesRow = new QFormLayout(preferences);
+    preferencesRow->setContentsMargins(3, 3, 3, 3);
+    preferencesRow->setSpacing(6);
+    preferencesRow->addRow(themeLabel, themeBox);
+    auto *accentLabel = muted(tr("Accent"));
+    accentLabel->setWordWrap(false);
+    preferencesRow->addRow(accentLabel, accent);
+    preferencesRow->addRow(customTheme);
+    preferencesRow->addRow(themeGallery);
+    preferencesRow->addRow(contrastAudit);
+    preferencesRow->addRow(density);
+    auto *navColors = new QCheckBox(tr("Colored navigation icons"));
+    navColors->setChecked(theme::colorNavIcons());
+    navColors->setToolTip(tr("Give each page icon in the top bar its own color. Off: one neutral color."));
+    connect(navColors, &QCheckBox::toggled, this, [this, navColors](bool on) {
+        if (!theme::saveColorNavIcons(on)) { QSignalBlocker blocker(navColors); navColors->setChecked(!on); showStatus(tr("Could not save the icon color choice."),6000); }
+    });
+    preferencesRow->addRow(navColors);
+    preferencesRow->addRow(typography);
+    // How pages are painted. What they show and where it stands is the same.
+    auto *graphics = new QComboBox;
+    graphics->setObjectName(QStringLiteral("graphicsSelector"));
+    graphics->setToolTip(tr("Rich: light, gradients, glass and animation.\nPlain: the same pages in flat colours.\nApplied by restarting the app (a few seconds)."));
+    graphics->addItem(tr("Rich"), true);
+    graphics->addItem(tr("Plain"), false);
+    graphics->setCurrentIndex(graphics->findData(theme::savedRichGraphics()));
+    connect(graphics, &QComboBox::activated, this, [this, graphics](int index) {
+        const bool rich = graphics->itemData(index).toBool();
+        if (rich == theme::savedRichGraphics()) return;
+        if (!theme::saveRichGraphics(rich)) {
+            graphics->setCurrentIndex(graphics->findData(theme::savedRichGraphics()));
+            showStatus(tr("Could not save the drawing choice."), 6000);
             return;
         }
-        if (experimental == theme::experimentalEnabled()) { showStatus(tr("Pending interface choice cleared."), 4000); return; }
-        if (QMessageBox::question(this, tr("Interface"),
-                tr("Restart Centurion now to switch interface layout?")) == QMessageBox::Yes)
-            theme::requestRestart();
-        else showStatus(tr("The interface changes at the next start."), 6000);
+        if (rich == theme::richGraphics()) { showStatus(tr("Pending drawing choice cleared."), 4000); return; }
+        if (QMessageBox::question(this, tr("Drawing"), tr("Restart Centurion now to change the drawing?")) == QMessageBox::Yes) theme::requestRestart();
+        else showStatus(tr("The drawing changes at the next start."), 6000);
     });
-    auto *uiLabel = muted(tr("Interface"));
-    uiLabel->setWordWrap(false);
-    if (preferencesRow) { preferencesRow->addRow(uiLabel, uiMode); }
-    else { headRow->addWidget(uiLabel, 0, Qt::AlignVCenter); headRow->addWidget(uiMode, 0, Qt::AlignVCenter); }
+    auto *graphicsLabel = muted(tr("Drawing"));
+    graphicsLabel->setWordWrap(false);
+    preferencesRow->addRow(graphicsLabel, graphics);
     // Interface language: same mechanism as the theme (saved, applied at the next start).
     auto *langBox = new QComboBox;
     langBox->setToolTip(tr("Interface language. Applied by restarting the app (a few seconds)."));
@@ -515,57 +443,51 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     });
     auto *langLabel = muted(tr("Language"));
     langLabel->setWordWrap(false);
-    if (preferencesRow) {
-        preferencesRow->addRow(langLabel, langBox);
-        // How often the pages on screen read their live values. The standard is what each page used before.
-        const auto refreshRow = [&](refreshrate::Group group, const QString &name, const QString &what, int standard, const char *id) {
-            auto *seconds = new QDoubleSpinBox;
-            seconds->setObjectName(QLatin1String(id));
-            seconds->setRange(refreshrate::MIN_MS / 1000., refreshrate::MAX_MS / 1000.);
-            seconds->setSingleStep(refreshrate::STEP_MS / 1000.);
-            seconds->setDecimals(1);
-            seconds->setSuffix(tr(" s"));
-            seconds->setKeyboardTracking(false);  // a typed value counts when it is complete
+    preferencesRow->addRow(langLabel, langBox);
+    // How often the pages on screen read their live values. The standard is what each page used before.
+    const auto refreshRow = [&](refreshrate::Group group, const QString &name, const QString &what, int standard, const char *id) {
+        auto *seconds = new QDoubleSpinBox;
+        seconds->setObjectName(QLatin1String(id));
+        seconds->setRange(refreshrate::MIN_MS / 1000., refreshrate::MAX_MS / 1000.);
+        seconds->setSingleStep(refreshrate::STEP_MS / 1000.);
+        seconds->setDecimals(1);
+        seconds->setSuffix(tr(" s"));
+        seconds->setKeyboardTracking(false);  // a typed value counts when it is complete
+        seconds->setValue(refreshrate::ms(group, standard) / 1000.);
+        seconds->setToolTip(what + QLatin1Char('\n') + tr("Standard: %1 s. Shorter is smoother and uses more processor time and battery.")
+                                                          .arg(QLocale().toString(standard / 1000., 'f', 1)));
+        connect(seconds, &QDoubleSpinBox::valueChanged, this, [this, group, standard, seconds](double value) {
+            if (refreshrate::save(group, qRound(value * 1000))) return;
+            const QSignalBlocker blocker(seconds);
             seconds->setValue(refreshrate::ms(group, standard) / 1000.);
-            seconds->setToolTip(what + QLatin1Char('\n') + tr("Standard: %1 s. Shorter is smoother and uses more processor time and battery.")
-                                                              .arg(QLocale().toString(standard / 1000., 'f', 1)));
-            connect(seconds, &QDoubleSpinBox::valueChanged, this, [this, group, standard, seconds](double value) {
-                if (refreshrate::save(group, qRound(value * 1000))) return;
-                const QSignalBlocker blocker(seconds);
-                seconds->setValue(refreshrate::ms(group, standard) / 1000.);
-                showStatus(tr("Could not save the refresh interval."), 6000);
-            });
-            auto *label = muted(name);
-            label->setWordWrap(false);
-            preferencesRow->addRow(label, seconds);
-        };
-        refreshRow(refreshrate::Group::Home, tr("Home refresh"),
-                   tr("Readings and charts on Home, the quick panel, System Information, the fan curve window and Live measurements in Diagnostics."),
-                   refreshrate::HOME_MS, "refreshHome");
-        refreshRow(refreshrate::Group::Processor, tr("Processor refresh"), tr("Live readings and charts of the processor curve page."),
-                   sysinfo::isIntel() ? 2000 : 1000, "refreshProcessor");
-        refreshRow(refreshrate::Group::Graphics, tr("Graphics refresh"), tr("Live readings and charts of the graphics card pages."),
-                   nvidiaPciDir().isEmpty() ? 1500 : 2000, "refreshGraphics");
-        auto *startup = new QPushButton(tr("Navigation favorites and startup page"));
-        startup->setToolTip(tr("Open navigation preferences (Ctrl+Shift+F)"));
-        connect(startup, &QPushButton::clicked, this, [this] { Q_EMIT navigationPreferencesRequested(); });
-        preferencesRow->addRow(startup);
-        auto *pinButton = new QPushButton(tr("Set or change unlock PIN…"));
-        pinButton->setToolTip(tr("The PIN that unlocks Centurion for writing new values. Setting it asks for the administrator password once."));
-        connect(pinButton, &QPushButton::clicked, this, [this] { unlock::Manager::instance().changePin(this); });
-        preferencesRow->addRow(pinButton);
-        auto *settingsButton = new QPushButton(tr("Preferences"));
-        preferencesButton = settingsButton;
-        auto *popup = new QMenu(settingsButton);
-        auto *panelAction = new QWidgetAction(popup);
-        panelAction->setDefaultWidget(preferences);
-        popup->addAction(panelAction);
-        settingsButton->setMenu(popup);
-    } else {
-        headRow->addWidget(langLabel, 0, Qt::AlignVCenter);
-        headRow->addWidget(langBox, 0, Qt::AlignVCenter);
-    }
-    if (studio) { headRow->setContentsMargins(0, 0, 0, 0); headRow->setSpacing(0); }
+            showStatus(tr("Could not save the refresh interval."), 6000);
+        });
+        auto *label = muted(name);
+        label->setWordWrap(false);
+        preferencesRow->addRow(label, seconds);
+    };
+    refreshRow(refreshrate::Group::Home, tr("Home refresh"),
+               tr("Readings and charts on Home, the quick panel, System Information, the fan curve window and Live measurements in Diagnostics."),
+               refreshrate::HOME_MS, "refreshHome");
+    refreshRow(refreshrate::Group::Processor, tr("Processor refresh"), tr("Live readings and charts of the processor curve page."),
+               sysinfo::isIntel() ? 2000 : 1000, "refreshProcessor");
+    refreshRow(refreshrate::Group::Graphics, tr("Graphics refresh"), tr("Live readings and charts of the graphics card pages."),
+               nvidiaPciDir().isEmpty() ? 1500 : 2000, "refreshGraphics");
+    auto *startup = new QPushButton(tr("Navigation favorites and startup page"));
+    startup->setToolTip(tr("Open navigation preferences (Ctrl+Shift+F)"));
+    connect(startup, &QPushButton::clicked, this, [this] { Q_EMIT navigationPreferencesRequested(); });
+    preferencesRow->addRow(startup);
+    auto *pinButton = new QPushButton(tr("Set or change unlock PIN…"));
+    pinButton->setToolTip(tr("The PIN that unlocks Centurion for writing new values. Setting it asks for the administrator password once."));
+    connect(pinButton, &QPushButton::clicked, this, [this] { unlock::Manager::instance().changePin(this); });
+    preferencesRow->addRow(pinButton);
+    auto *preferencesButton = new QPushButton(tr("Preferences"));
+    auto *popup = new QMenu(preferencesButton);
+    auto *panelAction = new QWidgetAction(popup);
+    panelAction->setDefaultWidget(preferences);
+    popup->addAction(panelAction);
+    preferencesButton->setMenu(popup);
+    headRow->setContentsMargins(0, 0, 0, 0); headRow->setSpacing(0);
     root->addLayout(headRow);
 
     guardBanner_ = new QFrame;
@@ -622,20 +544,16 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     grid_->setContentsMargins(6, 2, 6, 4);  // same inner inset as Device and Hardware
     grid_->setHorizontalSpacing(8);
     grid_->setVerticalSpacing(4);
-    if (studio) {
-        grid_->setContentsMargins(0, 0, 0, 0);
-        grid_->setHorizontalSpacing(theme::GAP_XS);
-        profileBox->setProperty("tint", "accent");
-    }
+    grid_->setContentsMargins(0, 0, 0, 0);
+    grid_->setHorizontalSpacing(theme::GAP_XS);
+    profileBox->setProperty("tint", "accent");
 
     // Single-line feedback; full text remains available in the tooltip.
-    if (studio) {
-        status_ = new pageparts::Line;
-        status_->setParent(this);
-        status_->setProperty("role", "muted");
-        status_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        status_->setContentsMargins(theme::GAP_S, 0, 0, 0);
-    } else status_ = muted(QString(), this);
+    status_ = new pageparts::Line;
+    status_->setParent(this);
+    status_->setProperty("role", "muted");
+    status_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    status_->setContentsMargins(theme::GAP_S, 0, 0, 0);
     status_->setMinimumHeight(status_->fontMetrics().height() + 2);
     status_->setTextFormat(Qt::PlainText);
     status_->setWordWrap(false);
@@ -645,51 +563,44 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     QGroupBox *hardware = buildHardwareBox();
     QGroupBox *liveSensors = buildLiveBox();
     livePanel_ = liveSensors;
-    const bool experimental = theme::experimentalEnabled();
     QList<QPair<QString,QWidget *>> panels;
     QTabWidget *detailTabs = nullptr;
-    if (experimental) {
-        // Top row: processor | power profile | graphics, equal cards; the other sensors as one row of tiles
-        // under it; the device controls below. No frame round the tiles: a card inside a card wastes both edges.
-        liveSensors->setTitle({});
-        liveSensors->setObjectName(QStringLiteral("homeTiles"));
-        profileBox->setObjectName(QStringLiteral("homePowerCard"));
-        auto *detailCard = new QFrame;
-        detailCard->setObjectName(QStringLiteral("homeDetailCard"));
-        auto *detailLayout = new QVBoxLayout(detailCard);
-        detailLayout->setContentsMargins(0, 0, 0, 0);
-        detailLayout->setSpacing(theme::GAP_XS);
-        detailTabs = new DetailTabs;
-        detailTabs->setObjectName(QStringLiteral("homeDetailTabs"));
-        detailTabs->setDocumentMode(!theme::experimentalEnabled());
-        detailLayout->addWidget(detailTabs, 1);
-        if (dev) {
-            dev->setTitle(QString());
-            dev->setObjectName(QStringLiteral("homePlain"));
-            detailTabs->addTab(dev, tr("Device"));
-        }
-        hardware->setTitle(QString());
-        hardware->setObjectName(QStringLiteral("homePlain"));
-        detailTabs->addTab(hardware, tr("Hardware && Firmware"));
-        // The old home_details index selected Hardware or Sensors, not Device.
-        if (dev && uiSettings.value(QStringLiteral("ui/home_device_hardware"), false).toBool())
-            detailTabs->setCurrentWidget(hardware);
-        connect(detailTabs, &QTabWidget::currentChanged, this, [detailTabs, hardware](int) {
-            guisettings::open().setValue(QStringLiteral("ui/home_device_hardware"), detailTabs->currentWidget() == hardware);
-        });
-        if (sceneStatus_) sceneStatus_->setProperty("tone", "warn");
-        panels = {{QStringLiteral("power"),profileBox},{QStringLiteral("devices"),detailCard}};
-    } else {
-        panels = {{QStringLiteral("hardware"),hardware},{QStringLiteral("monitoring"),liveSensors},
-                  {QStringLiteral("power"),profileBox},{QStringLiteral("devices"),dev}};
+    // Top row: processor | power profile | graphics, equal cards; the other sensors as one row of tiles
+    // under it; the device controls below. No frame round the tiles: a card inside a card wastes both edges.
+    liveSensors->setTitle({});
+    liveSensors->setObjectName(QStringLiteral("homeTiles"));
+    profileBox->setObjectName(QStringLiteral("homePowerCard"));
+    auto *detailCard = new QFrame;
+    detailCard->setObjectName(QStringLiteral("homeDetailCard"));
+    auto *detailLayout = new QVBoxLayout(detailCard);
+    detailLayout->setContentsMargins(0, 0, 0, 0);
+    detailLayout->setSpacing(theme::GAP_XS);
+    detailTabs = new DetailTabs;
+    detailTabs->setObjectName(QStringLiteral("homeDetailTabs"));
+    detailTabs->setDocumentMode(false);
+    detailLayout->addWidget(detailTabs, 1);
+    if (dev) {
+        dev->setTitle(QString());
+        dev->setObjectName(QStringLiteral("homePlain"));
+        detailTabs->addTab(dev, tr("Device"));
     }
+    hardware->setTitle(QString());
+    hardware->setObjectName(QStringLiteral("homePlain"));
+    detailTabs->addTab(hardware, tr("Hardware && Firmware"));
+    // The old home_details index selected Hardware or Sensors, not Device.
+    if (dev && uiSettings.value(QStringLiteral("ui/home_device_hardware"), false).toBool())
+        detailTabs->setCurrentWidget(hardware);
+    connect(detailTabs, &QTabWidget::currentChanged, this, [detailTabs, hardware](int) {
+        guisettings::open().setValue(QStringLiteral("ui/home_device_hardware"), detailTabs->currentWidget() == hardware);
+    });
+    if (sceneStatus_) sceneStatus_->setProperty("tone", "warn");
+    panels = {{QStringLiteral("power"),profileBox},{QStringLiteral("devices"),detailCard}};
     {
-        auto *gridHost = experimental ? new homeparts::Workspace : new QWidget;
-        if (experimental) gridHost->setObjectName(QStringLiteral("homeWorkspace"));
+        auto *gridHost = new homeparts::Workspace;
+        gridHost->setObjectName(QStringLiteral("homeWorkspace"));
         auto *cells = new QGridLayout(gridHost);
-        cells->setContentsMargins(0,0,0,0); cells->setSpacing(experimental ? theme::GAP_M : 6);
-        if (experimental)
-            for (QWidget *w : {static_cast<QWidget *>(liveSensors), static_cast<QWidget *>(cpuCard_), static_cast<QWidget *>(gpuCard_)})
+        cells->setContentsMargins(0,0,0,0); cells->setSpacing(theme::GAP_M);
+        for (QWidget *w : {static_cast<QWidget *>(liveSensors), static_cast<QWidget *>(cpuCard_), static_cast<QWidget *>(gpuCard_)})
                 if (w) w->setParent(gridHost);
         for (const auto &entry : panels) if (entry.second) {
             entry.second->setParent(gridHost);
@@ -705,7 +616,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         dashboardMenu->setMenu(panelMenu);
         QStringList defaultOrder;
         for (const auto &entry : panels) defaultOrder.append(entry.first);
-        const QString orderKey = experimental ? QStringLiteral("home/experimentalPanelOrder") : QStringLiteral("home/classicPanelOrder");
+        const QString orderKey = QStringLiteral("home/experimentalPanelOrder");
         auto order = std::make_shared<QStringList>();
         for (const auto &id : uiSettings.value(orderKey,defaultOrder).toStringList())
             if (defaultOrder.contains(id) && !order->contains(id)) order->append(id);
@@ -745,26 +656,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             const bool sideBySide = top.size() == 1 || !oneRow;
             if (profilesAcross_ != sideBySide) { profilesAcross_ = sideBySide; if (group_) rebuild(); }
         };
-        auto arrangeClassic = [cells,panels,order,layoutState](int width) {
-            auto &[lastVisible,lastColumns]=*layoutState;
-            QList<QWidget *> visible;
-            for (const auto &id : *order) for (const auto &entry : panels)
-                if (entry.first == id && entry.second && !entry.second->isHidden()) visible.append(entry.second);
-            int required = 0;
-            for (auto *w : visible) required = qMax(required,w->minimumSizeHint().width());
-            const int columns = workspacefields::panelColumns(width,required,lastColumns,int(visible.size()));
-            if (visible==lastVisible && columns==lastColumns) return;
-            lastVisible=visible; lastColumns=columns;
-            for (const auto &entry : panels) if (entry.second) cells->removeWidget(entry.second);
-            const int rows = (int(visible.size()) + columns - 1) / columns;
-            for (int i = 0; i < visible.size(); ++i) {
-                const bool alone = columns == 1 || (i % 2 == 0 && i + 1 == visible.size());
-                cells->addWidget(visible[i], i / columns, i % columns, 1, alone ? 2 : 1);
-            }
-            cells->setColumnStretch(0,1); cells->setColumnStretch(1,columns==2?1:0);
-            for (int i = 0; i < panels.size(); ++i) cells->setRowStretch(i, i == rows - 1);
-        };
-        const std::function<void(int)> arrange = experimental ? std::function<void(int)>(arrangeCards) : std::function<void(int)>(arrangeClassic);
+        const std::function<void(int)> arrange = arrangeCards;
         for (const auto &entry : panels) if (entry.second) entry.second->show();
         auto panelChoice = [panelMenu,scroll,arrange,&uiSettings](const QString &label, const QString &key, auto setVisible) {
             auto *action = panelMenu->addAction(label);
@@ -778,24 +670,18 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             });
             return action;
         };
-        auto *liveAction = panelChoice(experimental ? tr("Live Sensors") : tr("Live"),
-            experimental ? QStringLiteral("home/showLiveSensors") : QStringLiteral("home/classicShowMonitoring"),
+        auto *liveAction = panelChoice(tr("Live Sensors"), QStringLiteral("home/showLiveSensors"),
             [this, liveSensors](bool visible) {
                 for (QWidget *w : {static_cast<QWidget *>(liveSensors), static_cast<QWidget *>(cpuCard_), static_cast<QWidget *>(gpuCard_)})
                     if (w) w->setVisible(visible);
             });
         QAction *hardwareAction = nullptr;
-        if (!experimental) {
-            hardwareAction = panelChoice(tr("Hardware information"), QStringLiteral("home/classicShowHardware"),
-                [hardware](bool visible) { hardware->setVisible(visible); });
-        } else {
-            if (dev) {
-                hardwareAction = panelChoice(tr("Hardware && Firmware"), QStringLiteral("home/showHardwareDetail"),
-                    [detailTabs, hardware](bool visible) { detailTabs->setTabVisible(detailTabs->indexOf(hardware), visible); });
-            }
-            // Keep the historical chart available on demand, outside the dashboard.
-            panelMenu->addAction(tr("Monitoring"), this, &HomeTab::showMonitor);
+        if (dev) {
+            hardwareAction = panelChoice(tr("Hardware && Firmware"), QStringLiteral("home/showHardwareDetail"),
+                [detailTabs, hardware](bool visible) { detailTabs->setTabVisible(detailTabs->indexOf(hardware), visible); });
         }
+        // Keep the historical chart available on demand, outside the dashboard.
+        panelMenu->addAction(tr("Monitoring"), this, &HomeTab::showMonitor);
         auto *reorder=panelMenu->addAction(tr("Reorder panels…"));
         connect(reorder,&QAction::triggered,this,[this,order,panels,scroll,arrange,orderKey,defaultOrder] {
             QDialog dialog(this); dialog.setObjectName(QStringLiteral("reorderDashboardPanels")); dialog.setWindowTitle(tr("Reorder dashboard panels"));
@@ -826,23 +712,20 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             if (detailTabs) detailTabs->setCurrentIndex(0);
             arrange(scroll->viewport()->width());
         });
-        if (experimental) {  // beside the tabs, across from Preferences
-            for (const auto &[key, corner] : {std::pair(preferencesButton, Qt::TopLeftCorner), std::pair(dashboardMenu, Qt::TopRightCorner)}) {
-                const bool left = corner == Qt::TopLeftCorner;
-                auto *host = new pageparts::Wing;
-                auto *h = host->row();
-                h->setContentsMargins(0, 0, 0, theme::GAP_XS);
-                if (!left) h->addStretch(1);
-                h->addWidget(key, 0, Qt::AlignVCenter);
-                // Profile and device feedback stays visible on either tab, and in no row of its own: that would be empty
-                // most of the time.
-                if (left && dev) h->addWidget(status_, 1, Qt::AlignVCenter);
-                else if (left) h->addStretch(1);
-                if (left && sceneStatus_) h->addWidget(sceneStatus_, 0, Qt::AlignVCenter);
-                detailTabs->setCornerWidget(host, corner);
-            }
-        } else {
-            root->addWidget(dashboardMenu,0,Qt::AlignRight);
+        // beside the tabs, across from Preferences
+        for (const auto &[key, corner] : {std::pair(preferencesButton, Qt::TopLeftCorner), std::pair(dashboardMenu, Qt::TopRightCorner)}) {
+            const bool left = corner == Qt::TopLeftCorner;
+            auto *host = new pageparts::Wing;
+            auto *h = host->row();
+            h->setContentsMargins(0, 0, 0, theme::GAP_XS);
+            if (!left) h->addStretch(1);
+            h->addWidget(key, 0, Qt::AlignVCenter);
+            // Profile and device feedback stays visible on either tab, and in no row of its own: that would be empty
+            // most of the time.
+            if (left && dev) h->addWidget(status_, 1, Qt::AlignVCenter);
+            else if (left) h->addStretch(1);
+            if (left && sceneStatus_) h->addWidget(sceneStatus_, 0, Qt::AlignVCenter);
+            detailTabs->setCornerWidget(host, corner);
         }
         scroll->reflow=arrange;
         arrange(scroll->viewport()->width());
@@ -853,9 +736,6 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     statusTimer_->setSingleShot(true);
     connect(statusTimer_, &QTimer::timeout, status_, [this] { status_->clear(); status_->setToolTip(QString()); });
 
-    if (!theme::experimentalEnabled())
-        root->addWidget(muted(tr("Per-component limits and undervolt curves live in the other tabs. "
-                                 "Firmware Attributes only accepts writes while the profile is Custom.")));
 
     group_ = new QButtonGroup(this);
     group_->setExclusive(true);
@@ -909,20 +789,13 @@ void HomeTab::readWhenShown() {
 QGroupBox *HomeTab::buildHardwareBox() {
     auto *box = new QGroupBox(tr("Hardware"));
     box->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
-    QGridLayout *g = nullptr, *second = nullptr;
-    if (theme::experimentalEnabled()) {  // two columns of facts: one list left two thirds of the card empty
-        auto *outer = new QVBoxLayout(box);
-        outer->setContentsMargins(0, theme::GAP_XS, 0, 0);
-        auto *columnBox = new experimentalui::ColumnBox(theme::GAP_M, true);
-        outer->addWidget(columnBox);
-        g = columnBox->addColumn(tr("Computer"), "table");
-        second = columnBox->addColumn(tr("Processor and memory"), "chip");
-    } else {
-        g = new QGridLayout(box);
-        g->setContentsMargins(6, 2, 6, 4);
-        g->setHorizontalSpacing(10);
-        g->setVerticalSpacing(6);
-    }
+    // two columns of facts: one list left two thirds of the card empty
+    auto *outer = new QVBoxLayout(box);
+    outer->setContentsMargins(0, theme::GAP_XS, 0, 0);
+    auto *columnBox = new experimentalui::ColumnBox(theme::GAP_M, true);
+    outer->addWidget(columnBox);
+    auto *g = columnBox->addColumn(tr("Computer"), "table");
+    auto *second = columnBox->addColumn(tr("Processor and memory"), "chip");
 
     int row = 0;
     auto add = [&](const QString &k, const std::optional<QString> &v, QLabel **keyOut = nullptr, QLabel **valOut = nullptr) {
@@ -931,7 +804,7 @@ QGroupBox *HomeTab::buildHardwareBox() {
         key->setWordWrap(false);  // "EC Firmware" / "GPU mode" broke over two lines
         auto *val = new QLabel(*v);
         val->setWordWrap(true);
-        g->addWidget(key, row, 0, theme::experimentalEnabled() ? Qt::AlignVCenter : Qt::AlignTop);
+        g->addWidget(key, row, 0, Qt::AlignVCenter);
         g->addWidget(val, row, 1);
         if (keyOut) *keyOut = key;
         if (valOut) *valOut = val;
@@ -971,18 +844,12 @@ QGroupBox *HomeTab::buildHardwareBox() {
         }
     }
     add(tr("Kernel"), sysinfo::kernel());
-    const auto firmware = [&] {
-        add(tr("GPU mode"), sysinfo::gpuMode());
-        add("BIOS", sysinfo::biosInfo());
-        add(tr("EC Firmware"), sysinfo::dmiClean("ec_firmware_release"));
-    };
-    if (!second) add("CPU", sysinfo::cpuModel());
     add(tr("GPU"), QStringLiteral("…"), &gpuHwKey_, &gpuHwValue_);
-    if (second) {
-        firmware();
-        g = second;
-        add("CPU", sysinfo::cpuModel());
-    }
+    add(tr("GPU mode"), sysinfo::gpuMode());
+    add("BIOS", sysinfo::biosInfo());
+    add(tr("EC Firmware"), sysinfo::dmiClean("ec_firmware_release"));
+    g = second;
+    add("CPU", sysinfo::cpuModel());
     {
         QLabel *memKey = nullptr, *memVal = nullptr;
         add(tr("Memory"), sysinfo::ramTotal(), &memKey, &memVal);
@@ -1001,14 +868,12 @@ QGroupBox *HomeTab::buildHardwareBox() {
             g->addWidget(w, row - 1, 1);
         }
     }
-    if (theme::experimentalEnabled() && handler_) add(tr("Profile driver"), handler_->name);
+    if (handler_) add(tr("Profile driver"), handler_->name);
     add(tr("Scheduler"), sysinfo::schedulerSummary());
     add(tr("CPU layout"), sysinfo::cpuLayout());
     add(tr("CPU power"), sysinfo::cpuPowerSummary());
     add(tr("Memory policy"), sysinfo::memoryPolicy());
-    if (!second) firmware();
     g->setColumnStretch(1, 1);
-    if (!theme::experimentalEnabled()) g->setRowStretch(row, 1);
 
     if (auto m = nvidiaProcModel()) {
         gpuHwValue_->setText(*m);
@@ -1105,10 +970,9 @@ QGroupBox *HomeTab::buildLiveBox() {
     auto *box = new QGroupBox(tr("Live"));
     box->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     auto *outer = new QVBoxLayout(box);
-    if (theme::experimentalEnabled()) outer->setContentsMargins(0, 0, 0, 0);
-    else outer->setContentsMargins(6, 2, 6, 4);
+    outer->setContentsMargins(0, 0, 0, 0);
 #ifndef CENTURION_HOME_TEST
-    auto *sceneStatus=theme::experimentalEnabled() ? new pageparts::Reading : new QLabel;
+    auto *sceneStatus=new pageparts::Reading;
     sceneStatus->setParent(box);
     sceneStatus->setTextFormat(Qt::PlainText);
     sceneStatus->setWordWrap(true);
@@ -1120,17 +984,15 @@ QGroupBox *HomeTab::buildLiveBox() {
         QStringList state;
         const auto active=scenes::activeScene();
         // The top bar names the active scene; here only what needs a look.
-        if (!active.isEmpty() && !theme::experimentalEnabled()) state<<tr("Scene · %1").arg(active);
         if (scenes::activeScenePartial()) state<<tr("Partial apply");
         if (!scenes::bootGuardReason().isEmpty()) state<<tr("Boot presets paused");
         if (!scenes::loginGuardReason().isEmpty()) state<<tr("Automatic scenes paused");
-        sceneStatus->setText(state.join(theme::experimentalEnabled() ? "  ·  " : "   /   "));
+        sceneStatus->setText(state.join("  ·  "));
         sceneStatus->setVisible(!state.isEmpty());
     };
     connect(sceneTimer,&QTimer::timeout,sceneStatus,updateScene);
     onscreen::whenShown(this,updateScene);
-    if (theme::experimentalEnabled()) sceneStatus_ = sceneStatus;  // goes beside the tabs of the device cards
-    else outer->addWidget(sceneStatus);
+    sceneStatus_ = sceneStatus;  // goes beside the tabs of the device cards
 #endif
     auto *tiles = new livetiles::TileGrid;
     outer->addWidget(tiles, 1);
@@ -1152,17 +1014,14 @@ QGroupBox *HomeTab::buildLiveBox() {
         {tr("CPU Power"), sysinfo::cpuPackagePower, Metric::PackagePower, W, false, off, off}, {tr("CPU Power by CCD"), sysinfo::ccdPowerSummary, {}, {}, false, off, off},
         {tr("USB-C in"), sysinfo::usbcInputs, {}, {}, false, off, off, "plug"},
         {tr("Battery"), sysinfo::battery, Metric::Battery, W, false, off, off, "battery"}};
-    const bool cards = theme::experimentalEnabled();
-    if (cards) {
-        // Power in the middle: temperatures at both sides of it, the fans and the battery at the ends.
-        const auto at = [&](Metric m) { return std::find_if(spec.begin(), spec.end(), [m](const Spec &s) { return s.metric == m; }); };
-        std::iter_swap(at(Metric::Power), at(Metric::Storage) + 1);
-        probeDgpu();
-        buildProcessorCards();
-    }
+    // Power in the middle: temperatures at both sides of it, the fans and the battery at the ends.
+    const auto at = [&](Metric m) { return std::find_if(spec.begin(), spec.end(), [m](const Spec &s) { return s.metric == m; }); };
+    std::iter_swap(at(Metric::Power), at(Metric::Storage) + 1);
+    probeDgpu();
+    buildProcessorCards();
     for (const auto &s : std::as_const(spec)) {
-        if (cards && !s.getter) continue;
-        if (cards && s.metric == Metric::CpuTemp) {
+        if (!s.getter) continue;
+        if (s.metric == Metric::CpuTemp) {
             // "68 °C · CCD1 62°C · CCD2 55°C": the sensors count the dies from 1, every page here from 0.
             auto *value = new QLabel(cpuCard_);
             value->hide();
@@ -1185,7 +1044,7 @@ QGroupBox *HomeTab::buildLiveBox() {
             }});
             continue;
         }
-        if (cards && s.getter && s.unit.isEmpty() && s.name == tr("CPU Power by CCD")) {
+        if (s.getter && s.unit.isEmpty() && s.name == tr("CPU Power by CCD")) {
             auto *value = new QLabel(cpuCard_);
             value->hide();
             liveRows_.append({value, value, s.getter, s.metric, nullptr, {}, false, nullptr, [this](const QString &text) {
@@ -1201,7 +1060,7 @@ QGroupBox *HomeTab::buildLiveBox() {
             }});
             continue;
         }
-        if (cards) {
+        {
             const bool inCard = s.metric == Metric::PackagePower || (s.metric == Metric::Igpu && gpuCard_);
             auto *key = new QLabel(s.name), *val = new QLabel(QStringLiteral("—"));
             QLabel *detail = inCard ? new QLabel : new livetiles::FactLine;
@@ -1220,25 +1079,7 @@ QGroupBox *HomeTab::buildLiveBox() {
                 spark->setScale(s.unit == C ? 10 : s.unit == W ? 10 : 500);
             }
             liveRows_.append({key, val, s.getter, s.metric, spark, s.unit, s.largest, detail, {}});
-            continue;
         }
-        if (!s.getter) {  // dGPU: sysfs state + EC temperature, see refreshGpuLive()
-            gpuLiveKey_ = muted(s.name);
-            gpuLiveValue_ = new QLabel;
-            gpuLiveValue_->hide();
-            gpuSpark_ = tiles->add(gpuLiveKey_, gpuLiveValue_);
-            gpuSpark_->setSeries(livetiles::Sparkline::Series::Gpu);
-            gpuSpark_->setLimits(s.warn, s.danger);
-            continue;
-        }
-        // Do not probe hardware while constructing the Home page.
-        auto *key = muted(s.name);
-        auto *val = new QLabel(QStringLiteral("—"));
-        val->hide();
-        auto *spark = tiles->add(key, val);
-        if (s.metric == Metric::CpuTemp) spark->setSeries(livetiles::Sparkline::Series::Cpu);
-        spark->setLimits(s.warn, s.danger);
-        liveRows_.append({key, val, s.getter, s.metric, spark, s.unit, s.largest, nullptr, {}});
     }
     // EC-side readings from the legion-ec-sensors stream. The fan tile is only for
     // machines / kernels with no fan hwmon; the charger tile only ever shows a warning.
@@ -1248,8 +1089,8 @@ QGroupBox *HomeTab::buildLiveBox() {
     chargerKey_ = muted(tr("Charger"));
     chargerValue_ = new QLabel;
     for (QLabel *l : {ecFansKey_, ecFansValue_, chargerKey_, chargerValue_}) l->hide();
-    tiles->add(ecFansKey_, ecFansValue_, nullptr, cards ? QStringLiteral("fan") : QString());
-    tiles->add(chargerKey_, chargerValue_, nullptr, cards ? QStringLiteral("plug") : QString());
+    tiles->add(ecFansKey_, ecFansValue_, nullptr, QStringLiteral("fan"));
+    tiles->add(chargerKey_, chargerValue_, nullptr, QStringLiteral("plug"));
     chargerValue_->setTextFormat(Qt::RichText);
     chargerValue_->setProperty("role", "value");  // a warning sentence, not a number
     return box;
@@ -1461,7 +1302,7 @@ void HomeTab::refreshLive() {
                 if (self->gpuCard_) self->gpuCard_->dial()->setLimit(limit("gpu_temp"));
                 self->updateLimiter(limCpuC, limCpuW);
                 const bool shown = chart && self->monitorVisible();
-                if (shown || (sensors && theme::experimentalEnabled())) {
+                if (shown || sensors) {
                     auto cpu = limCpuC;
                     // An EC temperature is real only while the dGPU is awake and
                     // the last EC sample is recent. No NVML request is introduced.
@@ -1997,24 +1838,14 @@ QGroupBox *HomeTab::buildDeviceBox() {
 #endif
 
     auto *box = new QGroupBox(tr("Device"));
-    // Classic: one grid. Experimental: three equal columns, so the switches no longer stretch over the page.
-    const bool columns = theme::experimentalEnabled();
-    QGridLayout *g = nullptr, *fanGrid = nullptr, *powerGrid = nullptr;
-    experimentalui::SwitchBoard *board = nullptr;
-    experimentalui::ColumnBox *columnBox = nullptr;
-    if (columns) {
-        auto *outer = new QVBoxLayout(box);
-        outer->setContentsMargins(0, theme::GAP_XS, 0, 0);
-        outer->addWidget(columnBox = new experimentalui::ColumnBox(theme::GAP_M, true));
-        fanGrid = columnBox->addColumn(tr("Fans"), "fan");
-        powerGrid = columnBox->addColumn(tr("Battery and graphics"), "battery");
-        board = columnBox->addSwitches(tr("Switches"), "switch");
-    } else {
-        g = new QGridLayout(box);
-        g->setContentsMargins(6, 2, 6, 4);
-        g->setHorizontalSpacing(8);
-        g->setVerticalSpacing(4);
-    }
+    // Three equal columns, so the switches do not stretch over the page.
+    auto *outer = new QVBoxLayout(box);
+    outer->setContentsMargins(0, theme::GAP_XS, 0, 0);
+    auto *columnBox = new experimentalui::ColumnBox(theme::GAP_M, true);
+    outer->addWidget(columnBox);
+    auto *fanGrid = columnBox->addColumn(tr("Fans"), "fan");
+    auto *powerGrid = columnBox->addColumn(tr("Battery and graphics"), "battery");
+    auto *board = columnBox->addSwitches(tr("Switches"), "switch");
     int row = 0;
     // Row labels never wrap: a wrapped "Battery charge" made column 0 jump in width.
     auto label = [](const QString &t) { QLabel *l = muted(t); l->setWordWrap(false); return l; };
@@ -2055,35 +1886,29 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 if (enabled && onscreen::visible(this)) startCameraStream();
                 updateCameraDemand();
             });
-            if (board) {
-                // A reading, not a switch: on the middle axis over them, so that both columns start with a switch.
-                auto *state = new QWidget;
-                auto *line = new QHBoxLayout(state);
-                line->setContentsMargins(0, 0, 0, 0);
-                line->setSpacing(theme::GAP_S);
-                line->addStretch(1);
-                line->addWidget(label(tr("Camera privacy switch")));
-                line->addWidget(cameraSwitch_);
-                line->addStretch(1);
-                cameraSwitch_->setMinimumWidth(0);
-                board->add(state, true);
-                cameraNotify_->setText(tr("Notify on camera switch"));
-                board->add(cameraNotify_);
-                ++row;
-            } else {
-                g->addWidget(label(tr("Camera privacy switch")), row, 0);
-                g->addWidget(cameraSwitch_, row, 1);
-                g->addWidget(cameraNotify_, row++, 2, 1, 3);
-            }
+            // A reading, not a switch: on the middle axis over them, so that both columns start with a switch.
+            auto *state = new QWidget;
+            auto *line = new QHBoxLayout(state);
+            line->setContentsMargins(0, 0, 0, 0);
+            line->setSpacing(theme::GAP_S);
+            line->addStretch(1);
+            line->addWidget(label(tr("Camera privacy switch")));
+            line->addWidget(cameraSwitch_);
+            line->addStretch(1);
+            cameraSwitch_->setMinimumWidth(0);
+            board->add(state, true);
+            cameraNotify_->setText(tr("Notify on camera switch"));
+            board->add(cameraNotify_);
+            ++row;
             onFirstShow_.append([this] { if (onscreen::visible(this)) startCameraStream(); });
             if (cameraNotify_->isChecked()) QTimer::singleShot(0, this, &HomeTab::updateCameraDemand);
             break;
         }
     }
 
-    if (columns) g = powerGrid;
+    auto *g = powerGrid;
     if (!chargeFile_.isEmpty()) {
-        charge_ = columns ? new homeparts::SegmentCombo : new QComboBox;
+        charge_ = new homeparts::SegmentCombo;
         navigationtargets::mark(charge_, QStringLiteral("home.charge"), QStringLiteral("Battery charge mode"), QStringLiteral("battery conservation pil şarj"));
         charge_->setToolTip(tr("Battery charge mode.\nLong_Life = stop around 80% (conservation), best while mostly plugged in.\n"
                             "Standard = full charge.  Fast = rapid charge, more heat and wear."));
@@ -2138,7 +1963,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
             const QString noteTip = tr("The module skips its safety checks with this option and recommends blacklisting ideapad_laptop, "
                                 "which removes the camera power, Fn lock and USB charging switches on this page. "
                                 "Long_Life above already stops charging at about 80 %. Centurion does not change module options.");
-            if (columns && charge_) {
+            if (charge_) {
                 // Background for a setting this machine does not offer: with the setting, not a line of its own.
                 charge_->setToolTip(charge_->toolTip() + QStringLiteral("\n\n") + noteText + QLatin1Char('\n') + noteTip);
             } else {
@@ -2202,7 +2027,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
         connect(od, &QCheckBox::clicked, this, &HomeTab::setPanelOd);
     }
 
-    if (columns && powerGrid->count()) {
+    if (powerGrid->count()) {
         // Why some of the controls on this page are dim. Its place is kept when it goes, so nothing moves.
         auto *hint = new glyphs::Caption(tr("Dimmed controls need the administrator unlock"), QStringLiteral("lock"), 13);
         hint->setProperty("role", "muted");
@@ -2218,8 +2043,6 @@ QGroupBox *HomeTab::buildDeviceBox() {
     if (!ideapadDir_.isEmpty()) {
         const QList<QPair<QString, QString>> spec{
             {"fn_lock", tr("Fn lock")}, {"camera_power", tr("Camera")}, {"usb_charging", tr("USB charging when off")}};
-        auto *h = board ? nullptr : new QHBoxLayout;
-        if (h) h->setSpacing(8);
         // IdeaPad-style keyboards: the EC bit means "F1–F12 primary" there, the opposite of Fn lock.
         fnLockInverted_ = sysinfo::fnLockInverted();
         for (const auto &[key, label] : spec) {
@@ -2228,13 +2051,8 @@ QGroupBox *HomeTab::buildDeviceBox() {
             const bool inv = fnLockInverted_ && key == QLatin1String("fn_lock");
             connect(cb, &QCheckBox::clicked, this, [this, key, inv](bool on) { setDevice(key, (on != inv) ? "1" : "0"); });
             toggles_.insert(key, cb);
-            if (board) { board->add(cb); ++row; }
-            else h->addWidget(cb);
-        }
-        if (h) h->addStretch(1);
-        if (h && !toggles_.isEmpty()) {
-            g->addWidget(label(tr("Switches")), row, 0);
-            g->addLayout(h, row++, 1, 1, 4);
+            board->add(cb);
+            ++row;
         }
     }
 
@@ -2253,17 +2071,12 @@ QGroupBox *HomeTab::buildDeviceBox() {
             else for (int i = 1; i <= max; ++i) kbdBl_->addItem(tr("Level %1").arg(i), i);
             kbdBl_->setToolTip("Keyboard backlight level (the same setting Fn+Space cycles).");
             connect(kbdBl_, &QComboBox::activated, this, [this](int i) { setDevice("kbd_backlight", QString::number(kbdBl_->itemData(i).toInt())); });
-            if (board) {
-                board->add(captioned(label(tr("Keyboard light")), kbdBl_), true);
-                ++row;
-            } else {
-                g->addWidget(label(tr("Keyboard light")), row, 0);
-                g->addWidget(kbdBl_, row++, 1, 1, 4);
-            }
+            board->add(captioned(label(tr("Keyboard light")), kbdBl_), true);
+            ++row;
         }
     }
 
-    if (columns) g = fanGrid;
+    g = fanGrid;
     if (!fanHwmon_.isEmpty()) {
         const QDir d(fanHwmon_);
         QHBoxLayout *fanCells = nullptr;
@@ -2283,7 +2096,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
             autoBox->setToolTip(tr("Hand the fan back to the EC (writes 0). The EC resumes its own curve only when\n"
                                 "every fan is on Auto; while another fan is manual this one keeps its last speed."));
             auto *set = new QPushButton(tr("Set"));
-            set->setFixedWidth(columns ? std::max(46, set->sizeHint().width()) : 46);
+            set->setFixedWidth(std::max(46, set->sizeHint().width()));
             auto *rpm = muted(QString());
             // Keep a single line even while the first reading is pending or the fans spin up.
             rpm->setWordWrap(false);
@@ -2343,67 +2156,55 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 showStatus(tr("Fixed speed: %1 to %2 RPM. 0 means Auto; a fan cannot be stopped.").arg(std::max(1, lo)).arg(top), 15000);
             });
             dials::Rotor *rotor = nullptr;
-            if (columns) {
-                // A fan as a drawing with its share of the maximum round it, its controls centred underneath.
-                if (!fanCells) {
-                    auto *cells = new QWidget;
-                    fanCells = new QHBoxLayout(cells);
-                    fanCells->setContentsMargins(0, 0, 0, 0);
-                    fanCells->setSpacing(theme::GAP_S);
-                    g->addWidget(cells, row++, 0, 1, 5);
-                }
-                auto *cell = new QVBoxLayout;
-                cell->setSpacing(theme::GAP_XS);
-                cell->setContentsMargins(0, 0, 0, theme::GAP_XS);
-                rotor = new dials::Rotor;
-                cell->addWidget(rotor, 1);
-                auto *name = new QHBoxLayout;
-                name->setSpacing(theme::GAP_XS + 2);
-                name->addStretch(1);
-                auto *caption = label(tr("Fan %1").arg(n));
-                name->addWidget(caption);
-                rpm->setProperty("role", "rowValue");
-                name->addWidget(rpm);
-                name->addStretch(1);
-                cell->addLayout(name);
-                for (QCheckBox *mode : {autoBox, maxBox}) { mode->setObjectName(QStringLiteral("segment")); mode->setCursor(Qt::PointingHandCursor); }
-                edit->setObjectName(QStringLiteral("fanTarget"));
-                edit->setAlignment(Qt::AlignCenter);
-                edit->setMinimumWidth(48);
-                edit->setMaximumWidth(QWIDGETSIZE_MAX);
-                edit->setSizePolicy(QSizePolicy::Ignored, edit->sizePolicy().verticalPolicy());  // as wide as the key over it
-                set->setObjectName(QStringLiteral("fanSet"));
-                set->setMinimumWidth(0);
-                set->setMaximumWidth(QWIDGETSIZE_MAX);
-                set->setSizePolicy(QSizePolicy::Minimum, set->sizePolicy().verticalPolicy());
-                // Two rows of two on common edges.
-                auto *keys = new QGridLayout;
-                keys->setSpacing(theme::GAP_XS);
-                keys->setColumnStretch(0, 1);
-                keys->setColumnStretch(3, 1);
-                keys->addWidget(autoBox, 0, 1);
-                keys->addWidget(maxBox, 0, 2);
-                keys->addWidget(edit, 1, 1);
-                keys->addWidget(set, 1, 2);
-                cell->addLayout(keys);
-                fanCells->addLayout(cell, 1);
-                // Room for the longest speed from the start, so the card keeps its width when a fan speeds up.
-                caption->ensurePolished();
-                rpm->ensurePolished();
-                holdReading(rpm, QStringLiteral("00000 RPM"));  // before the first speed: an empty label is not as high as a number in every font
-                cell->addStrut(caption->sizeHint().width() + name->spacing()
-                               + rpm->fontMetrics().horizontalAdvance(QStringLiteral("00000 RPM")));
-            } else {
-                g->addWidget(label(tr("Fan %1").arg(n)), row, 0);
-                g->addWidget(rpm, row, 1);
-                auto *modes = new QHBoxLayout;
-                modes->setSpacing(5);
-                modes->addWidget(autoBox);
-                modes->addWidget(maxBox);
-                g->addLayout(modes, row, 2);
-                g->addWidget(edit, row, 3);
-                g->addWidget(set, row++, 4);
+            // A fan as a drawing with its share of the maximum round it, its controls centred underneath.
+            if (!fanCells) {
+                auto *cells = new QWidget;
+                fanCells = new QHBoxLayout(cells);
+                fanCells->setContentsMargins(0, 0, 0, 0);
+                fanCells->setSpacing(theme::GAP_S);
+                g->addWidget(cells, row++, 0, 1, 5);
             }
+            auto *cell = new QVBoxLayout;
+            cell->setSpacing(theme::GAP_XS);
+            cell->setContentsMargins(0, 0, 0, theme::GAP_XS);
+            rotor = new dials::Rotor;
+            cell->addWidget(rotor, 1);
+            auto *name = new QHBoxLayout;
+            name->setSpacing(theme::GAP_XS + 2);
+            name->addStretch(1);
+            auto *caption = label(tr("Fan %1").arg(n));
+            name->addWidget(caption);
+            rpm->setProperty("role", "rowValue");
+            name->addWidget(rpm);
+            name->addStretch(1);
+            cell->addLayout(name);
+            for (QCheckBox *mode : {autoBox, maxBox}) { mode->setObjectName(QStringLiteral("segment")); mode->setCursor(Qt::PointingHandCursor); }
+            edit->setObjectName(QStringLiteral("fanTarget"));
+            edit->setAlignment(Qt::AlignCenter);
+            edit->setMinimumWidth(48);
+            edit->setMaximumWidth(QWIDGETSIZE_MAX);
+            edit->setSizePolicy(QSizePolicy::Ignored, edit->sizePolicy().verticalPolicy());  // as wide as the key over it
+            set->setObjectName(QStringLiteral("fanSet"));
+            set->setMinimumWidth(0);
+            set->setMaximumWidth(QWIDGETSIZE_MAX);
+            set->setSizePolicy(QSizePolicy::Minimum, set->sizePolicy().verticalPolicy());
+            // Two rows of two on common edges.
+            auto *keys = new QGridLayout;
+            keys->setSpacing(theme::GAP_XS);
+            keys->setColumnStretch(0, 1);
+            keys->setColumnStretch(3, 1);
+            keys->addWidget(autoBox, 0, 1);
+            keys->addWidget(maxBox, 0, 2);
+            keys->addWidget(edit, 1, 1);
+            keys->addWidget(set, 1, 2);
+            cell->addLayout(keys);
+            fanCells->addLayout(cell, 1);
+            // Room for the longest speed from the start, so the card keeps its width when a fan speeds up.
+            caption->ensurePolished();
+            rpm->ensurePolished();
+            holdReading(rpm, QStringLiteral("00000 RPM"));  // before the first speed: an empty label is not as high as a number in every font
+            cell->addStrut(caption->sizeHint().width() + name->spacing()
+                           + rpm->fontMetrics().horizontalAdvance(QStringLiteral("00000 RPM")));
             fans_.append({key, rpm, edit, autoBox, maxBox, set, top, rotor});
             fans_.last().min = lo;
         }
@@ -2436,14 +2237,9 @@ QGroupBox *HomeTab::buildDeviceBox() {
         connect(fullSpeed_, &QCheckBox::clicked, this, [this](bool on) { setDevice("fan_fullspeed", on ? "1" : "0"); });
         auto *fsLabel = label(tr("Fans"));
         fullSpeedRow = row;
-        if (columns) {
-            fsLabel->setParent(box);
-            fsLabel->setFixedSize(0, 0);  // the column's title already says it
-            g->addWidget(fullSpeed_, row++, 0, 1, 5);
-        } else {
-            g->addWidget(fsLabel, row, 0);
-            g->addWidget(fullSpeed_, row++, 1, 1, 4);
-        }
+        fsLabel->setParent(box);
+        fsLabel->setFixedSize(0, 0);  // the column's title already says it
+        g->addWidget(fullSpeed_, row++, 0, 1, 5);
         if (fullSpeedFile_.isEmpty()) {
             fullSpeed_->hide();
             fsLabel->hide();
@@ -2508,7 +2304,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
             refreshFanLock();
         });
         refreshFanLock();
-        if (theme::experimentalEnabled() && fullSpeedRow >= 0) {
+        if (fullSpeedRow >= 0) {
             // One "Fans" row: Turbo on the left, curve / max on the right.
             g->removeWidget(fullSpeed_);
             mh->insertWidget(0, fullSpeed_);
@@ -2529,23 +2325,9 @@ QGroupBox *HomeTab::buildDeviceBox() {
     // lock, USB charging on battery, power light sync): probed through the helper, shown only for what
     // the firmware reports.
     {
-        // Experimental: more cells of the switch board. Classic: a row of their own.
-        QWidget *wrap = nullptr;
-        QGridLayout *wl = nullptr;
-        QLabel *wLabel = nullptr;
-        if (!board) {
-            wrap = new QWidget;
-            wl = new QGridLayout(wrap);
-            wl->setContentsMargins(0, 0, 0, 0);
-            wl->setHorizontalSpacing(12);
-            wl->setVerticalSpacing(4);
-            wLabel = label(tr("Firmware"));
-            wrap->hide(); wLabel->hide();
-            g->addWidget(wLabel, row, 0);
-            g->addWidget(wrap, row, 1, 1, 4);
-        }
+        // More cells of the switch board.
         ++row;
-        onFirstShow_.append([this, board, wrap, wl, wLabel] { privileged::run(helperPath(), QJsonObject{{"wmae_toggle", "get"}}, this, [this, board, wrap, wl, wLabel](const privileged::Result &r) {
+        onFirstShow_.append([this, board] { privileged::run(helperPath(), QJsonObject{{"wmae_toggle", "get"}}, this, [this, board](const privileged::Result &r) {
             if (!r.ok()) return;
             const QJsonObject t = r.json.value("toggles").toObject();
             static const struct { const char *key, *text, *tip; } DEFS[] = {
@@ -2567,10 +2349,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
                  QT_TRANSLATE_NOOP("HomeTab", "The light the firmware lists as the lid logo. On models whose logo is part of the\n"
                  "RGB lighting, the Lighting page controls it and this switch may do nothing visible.")},
             };
-            const auto place = [board, wl](QWidget *cell, bool wide) {
-                if (board) board->add(cell, wide);
-                else wl->addWidget(cell, wl->count() / 3, wl->count() % 3);
-            };
+            const auto place = [board](QWidget *cell, bool wide) { board->add(cell, wide); };
             for (const auto &d : DEFS) {
                 if (!t.contains(d.key)) continue;
                 auto *cb = new QCheckBox(tr(d.text));
@@ -2610,17 +2389,11 @@ QGroupBox *HomeTab::buildDeviceBox() {
             }
             nextFirmwareToggleRead_ = monoMs() + 30000;
             addFirmwareLevels(place, r.json.value("levels").toObject());
-            if (wl && wl->count()) { wl->setColumnStretch(3, 1); wrap->show(); wLabel->show(); }
         }); });
     }
 
     if (row == 0) { delete box; return nullptr; }
-    if (!theme::experimentalEnabled()) {
-        g->setRowStretch(row++, 1);
-        g->addWidget(status_, row, 0, 1, 5);
-    }
-    if (columnBox) columnBox->dropEmpty();
-    else g->setColumnStretch(1, 1);
+    columnBox->dropEmpty();
     refreshDevice();
     return box;
 }
@@ -2659,11 +2432,9 @@ void HomeTab::addFirmwareLevels(const std::function<void(QWidget *, bool)> &plac
         h->setSpacing(theme::GAP_S);
         auto *box = new pageparts::Choice;
         box->setToolTip(tip);
-        if (theme::experimentalEnabled()) {
-            // A long choice is cut in a narrow card, not the card made wider.
-            box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-            box->setMinimumContentsLength(4);
-        }
+        // A long choice is cut in a narrow card, not the card made wider.
+        box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        box->setMinimumContentsLength(4);
         h->addWidget(captions.emplace_back(new QLabel(text)));
         h->addWidget(box, 1);
         place(cell, true);
@@ -3397,10 +3168,9 @@ void HomeTab::rebuild() {
     const QStringList profiles = pp::offeredProfiles(handler_);
     const auto current = pp::currentProfile(handler_);
     int i = 0;
-    const bool studio = theme::experimentalEnabled();
     // Experimental: medallion, name and words in the middle, the keys as one row of round ones along the foot.
     // Alone on its row the card keeps the keys and the words only.
-    const int keyRow = studio && !profilesAcross_ ? 4 : 0;
+    const int keyRow = !profilesAcross_ ? 4 : 0;
     for (const QString &name : profiles) {
         auto *b = profileButton(profileLabel(name), name);
         b->setProperty("profile", name);
@@ -3409,15 +3179,10 @@ void HomeTab::rebuild() {
         b->setEnabled(!applying_ && !privileged::coSearchActive());
         group_->addButton(b);
         buttons_.insert(name, b);
-        if (profilesAcross_ || studio) {
-            grid_->setColumnStretch(i, 1);
-            grid_->addWidget(b, keyRow, i++);
-            continue;
-        }
-        grid_->setRowStretch(i, 1);
-        grid_->addWidget(b, i++, 0);
+        grid_->setColumnStretch(i, 1);
+        grid_->addWidget(b, keyRow, i++);
     }
-    const int span = profilesAcross_ || studio ? std::max(1, i) : 1;
+    const int span = std::max(1, i);
     if (keyRow) {
         medal_ = new homeparts::PowerMedal;
         grid_->addWidget(medal_, 0, 0, 1, span);
@@ -3439,8 +3204,7 @@ void HomeTab::rebuild() {
                             "and the CPU package power with its sustained limit (PL1). Firmware Attributes tab: the values."));
     limiter_->setVisible(!limiterText_.isEmpty());
     grid_->addWidget(limiter_, i + 1, 0, 1, span);
-    if (studio) for (QLabel *l : {description_, limiter_}) l->setAlignment(Qt::AlignCenter);
-    if (!studio) grid_->setRowStretch(i + 2, 1);
+    for (QLabel *l : {description_, limiter_}) l->setAlignment(Qt::AlignCenter);
     updateDescription(current);
     if (!current) showStatus(tr("Could not read the current power profile."));
 }

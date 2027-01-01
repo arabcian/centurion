@@ -40,7 +40,7 @@ QTreeWidget *table(const QStringList &headers, const QString &name) {
     t->header()->setStretchLastSection(false);
     t->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
     t->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    if (theme::experimentalEnabled()) t->setObjectName(QStringLiteral("flatTree"));
+    t->setObjectName(QStringLiteral("flatTree"));
     for (int i = 1; i < headers.size(); ++i) t->headerItem()->setTextAlignment(i, Qt::AlignCenter);
     return t;
 }
@@ -152,14 +152,7 @@ CoTestPresetPage::CoTestPresetPage(QWidget *parent) : QWidget(parent),
     glyphs::button(removeStep_, "trash");
     glyphs::button(up_, "up");
     glyphs::button(down_, "down");
-    if (theme::experimentalEnabled()) {
-        page->addWidget(new pageparts::ActionBar(delete_, pageparts::primary(new_), copy_));
-    } else {
-        auto *actions = new QHBoxLayout;
-        for (QPushButton *b : {new_, copy_, delete_}) actions->addWidget(b);
-        actions->addStretch(1);
-        savedLayout->addLayout(actions);
-    }
+    page->addWidget(new pageparts::ActionBar(delete_, pageparts::primary(new_), copy_));
 
     connect(new_, &QPushButton::clicked, this, [this] { create(false); });
     connect(copy_, &QPushButton::clicked, this, [this] { create(true); });
