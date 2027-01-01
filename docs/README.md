@@ -21,6 +21,7 @@ Start with the first table. New to Centurion: the tutorial.
 |---|---|
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Branches, checks, hardware reports |
 | [TECHNICAL.md](TECHNICAL.md) | Architecture, installed files, interfaces, safety |
+| [LENOVO_GPU_GUC_LIMITLERI_TR.md](LENOVO_GPU_GUC_LIMITLERI_TR.md) | GPU power limits of Legion, LOQ, IdeaPad Gaming and ThinkBook models from Lenovo PSREF, and where the program takes its limits from (Turkish) |
 | [REAL-SHELL-FIXTURE.md](REAL-SHELL-FIXTURE.md) | Running the real window without hardware |
 | [NVCURVE-FLATTEN-SAFETY.md](NVCURVE-FLATTEN-SAFETY.md), [NVCURVE-XID154-HARDENING.md](NVCURVE-XID154-HARDENING.md) | Why the NVIDIA curve writes are guarded as they are |
 

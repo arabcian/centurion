@@ -170,6 +170,8 @@ int sceneTestHelper(int, char **argv) {
         reply = {{"ok", true}, {"live_readback", true}, {"offsets", QJsonDocument::fromJson(get(dir + "/curve.json")).object()}};
     if (request.value("op").toString().startsWith("set_co"))
         for (int i = 0; i < 500 && QFile::exists(dir + "/curve-slow"); ++i) ::usleep(20000);
+    if (helper == "legion-gpu-helper" && request.value("op").toString() == "status")
+        reply["values"] = QJsonDocument::fromJson(get(dir + "/limits.json")).object();
     // As unlock.rs: an approval covers the exact request without its routing flags.
     const auto record = [&](QJsonObject payload) {
         for (const char *flag : {"scene", "approve", "hold"}) payload.remove(QLatin1String(flag));
@@ -1248,6 +1250,18 @@ void Scenario::limits() {
     CHECK(!sent.isEmpty() && sent.first() == QJsonObject({{"spl", 55}}));  // CPU limits alone, whatever the GPU does
     if (QDir("/proc/driver/nvidia/gpus").isEmpty())
         CHECK(sent.size() == 1 && step(e, "Firmware limits") == "partial" && messages.last().contains("1 GPU value(s) skipped"));
+    // The limits written over WMI are read back from the firmware: no answer = unverified, another value = failed.
+    const auto check = [&](const char *held) {
+        put(root + "/limits.json", held);
+        e.apply("B", "manual");
+        idle(e);
+        return step(e, "Live verification");
+    };
+    CHECK(check("{}") == "partly_verified" && messages.last().contains("unverified: gpu_nv_ctgp, ppt_pl1_spl"));
+    CHECK(check(R"({"spl":{"value":55}})") == "partly_verified" && messages.last().contains("confirmed: custom, ppt_pl1_spl") && messages.last().contains("unverified: gpu_nv_ctgp"));
+    CHECK(check(R"({"spl":{"value":55},"ctgp":{"value":80}})") == "verified" && messages.last().contains("confirmed: custom, gpu_nv_ctgp, ppt_pl1_spl"));
+    CHECK(check(R"({"spl":{"value":55},"ctgp":{"value":95}})") == "failed" && messages.last().contains("gpu_nv_ctgp differs"));
+    CHECK(QFile::remove(root + "/limits.json"));
     for (const auto &[limits, partial] : {std::pair(R"("dgpu_enable":0,"gpu_mode":1)", false), std::pair(R"("dgpu_enable":0,"unknown_limit":1)", true)}) {
         scene("B", QStringLiteral(R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":55,%1}})").arg(QLatin1String(limits)).toUtf8().constData());
         e.apply("B", "manual");

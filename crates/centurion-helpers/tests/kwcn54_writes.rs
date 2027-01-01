@@ -46,7 +46,7 @@ printf '%s\n' '\_SB_.GZFD' > /sys/devices/g/firmware_node/path
 block() { mkdir /sys/devices/g/$1; echo $2 > /sys/devices/g/$1/object_id; echo $3 > /sys/devices/g/$1/instance_count; ln -s /sys/devices/g/$1 /sys/bus/wmi/devices/$1$LAB_WMI_SUFFIX; }
 [ -n "$LAB_NO_WMAE" ] || block DC2A8805-3A8C-41BA-A6F7-092E0089CD3B AE 1
 block 92549549-4BDE-4F06-AC04-CE8BF898DBAA AB 1
-block 91433B17-B7B7-4640-BB40-34C67349FBEC A7 22
+[ -n "$LAB_NO_LIST" ] || block 91433B17-B7B7-4640-BB40-34C67349FBEC A7 22
 [ -n "$LAB_NO_RANGES" ] || block 7A8F5407-CB67-4D6E-B547-39B3BE018154 A5 7
 block 887B54E3-DDDC-4B2C-8B88-68A26A8835D0 AA 1
 if [ -z "$LAB_BATTERY" ]; then ac=/sys/class/power_supply/ACAD; mkdir -p $ac; echo Mains > $ac/type; echo 1 > $ac/online; fi
@@ -80,8 +80,8 @@ fn isolated(test: &str, parts: &[common::Part]) {
 
 // ── the firmware ────────────────────────────────────────────────────────────
 
-struct Ec { cl: u32, cpu_temp: u32, gpu_temp: u32, offset: u32, weak: bool, boot: u32, switch: u32, tau: u32, boost: u32, ctgp: u32, pl1: u32, pl2: u32, lost: u32, unreadable: bool, writes: Vec<(u32, u32)>, fans: [u8; 10], stuck: bool, fan_calls: Vec<String> }
-static EC: Mutex<Ec> = Mutex::new(Ec { cl: 55, cpu_temp: 97, gpu_temp: 87, offset: 80, weak: false, boot: 0, switch: 0, tau: 56, boost: 25, ctgp: 80, pl1: 70, pl2: 119, lost: 0, unreadable: false, writes: Vec::new(),
+struct Ec { cl: u32, cpu_temp: u32, gpu_temp: u32, offset: u32, weak: bool, boot: u32, switch: u32, tau: u32, boost: u32, ctgp: u32, pl1: u32, pl2: u32, lost: u32, unreadable: bool, small_gpu: bool, denied: bool, list_reads: u32, writes: Vec<(u32, u32)>, fans: [u8; 10], stuck: bool, fan_calls: Vec<String> }
+static EC: Mutex<Ec> = Mutex::new(Ec { cl: 55, cpu_temp: 97, gpu_temp: 87, offset: 80, weak: false, boot: 0, switch: 0, tau: 56, boost: 25, ctgp: 80, pl1: 70, pl2: 119, lost: 0, unreadable: false, small_gpu: false, denied: false, list_reads: 0, writes: Vec::new(),
     fans: [1, 2, 3, 4, 5, 6, 7, 8, 8, 8], stuck: false, fan_calls: Vec::new() });
 fn ec(change: impl FnOnce(&mut Ec)) { change(&mut EC.lock().unwrap()); }
 fn sent() -> Vec<(u32, u32)> { std::mem::take(&mut EC.lock().unwrap().writes) }
@@ -89,12 +89,15 @@ fn sent() -> Vec<(u32, u32)> { std::mem::take(&mut EC.lock().unwrap().writes) }
 const SECONDS: [u32; 13] = [20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160];
 
 /// WQA7, a part of it: (id | 0xFF00, value).
-fn listed() -> Vec<(u32, u32)> {
+fn listed(small_gpu: bool) -> Vec<(u32, u32)> {
     let mut v: Vec<_> = SECONDS.iter().map(|s| (TAU | 0xFF00, *s)).collect();
-    v.extend([0, 10, 15, 20, 25].map(|w| (BOOST | 0xFF00, w)));
-    v.extend([55, 80, 100, 115].map(|w| (CTGP | 0xFF00, w)));
+    v.extend(if small_gpu { [0, 5, 5, 10, 15] } else { [0, 10, 15, 20, 25] }.map(|w| (BOOST | 0xFF00, w)));
+    v.extend(if small_gpu { [50, 75, 90, 100] } else { [55, 80, 100, 115] }.map(|w| (CTGP | 0xFF00, w)));
     v
 }
+
+const CPU_TEMP_ROW: u32 = CPU_TEMP | 0xFF00;
+const GPU_TEMP_ROW: u32 = GPU_TEMP | 0xFF00;
 
 /// WQA5, a part of it: id with the mode byte, flags, default, step, min, max.
 const RANGES: [[u32; 6]; 7] = [
@@ -111,12 +114,19 @@ fn firmware(call: &str) -> String {
         b.chunks(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect()
     };
     if let Some(i) = call.strip_prefix("\\_SB.GZFD.WQA7 0x") {
-        let (id, value) = listed()[usize::from_str_radix(i, 16).unwrap()];
+        ec.list_reads += 1;
+        let (id, value) = listed(ec.small_gpu)[usize::from_str_radix(i, 16).unwrap()];
         let bytes: Vec<String> = [id.to_le_bytes(), value.to_le_bytes()].concat().iter().map(|b| format!("0x{b:02X}")).collect();
         return format!("{{{}}}", bytes.join(", "));
     }
     if let Some(i) = call.strip_prefix("\\_SB.GZFD.WQA5 0x") {
-        let bytes: Vec<String> = RANGES[usize::from_str_radix(i, 16).unwrap()].iter().flat_map(|v| v.to_le_bytes()).map(|b| format!("0x{b:02X}")).collect();
+        let mut row = RANGES[usize::from_str_radix(i, 16).unwrap()];
+        if ec.denied {
+            if row[0] == 0x0108_0100 { row = [CTGP | 0xFF00, 3, 80, 0, 0, 0]; }
+            if row[0] == CPU_CL | 0xE000 { row = [TAU | 0xFF00, 3, 56, 0, 0, 0]; }
+            if matches!(row[0], CPU_TEMP_ROW | GPU_TEMP_ROW) { row[1] = 3; }
+        }
+        let bytes: Vec<String> = row.iter().flat_map(|v| v.to_le_bytes()).map(|b| format!("0x{b:02X}")).collect();
         return format!("{{{}}}", bytes.join(", "));
     }
     // GameZone: smart fan support, "adapter fits" and "charge mode".
@@ -343,8 +353,8 @@ fn limits_without_a_kernel_attribute_follow_the_firmware_list() {
             refused(&[json!({"cpu_cl": 40}), json!({"cpu_temp": 90}), json!({"gpu_temp": 80}), json!({"ac_offset": 60})]);
         }),
         ("other laptop", &[("LAB_TYPE", "83F2"), ("LAB_NAME", "Legion Pro 5 16IRX9"), ("LAB_BIOS", "N0CN30WW")], || {
-            assert!(wmi::gpu_wmae_key("gpu_temp").is_none() && wmi::feat("cpu_cl").is_none() && wmi::feat("gpu_temp").unwrap().id == 0);
-            refused(&[json!({"cpu_cl": 40}), json!({"gpu_temp": 80}), json!({"ac_offset": 60})]);
+            assert!(wmi::gpu_wmae_key("ppt_cpu_cl").is_none() && wmi::feat("cpu_cl").is_none() && wmi::feat("ac_offset").unwrap().id == 0);
+            refused(&[json!({"cpu_cl": 40}), json!({"ac_offset": 60})]);
         }),
     ]);
 }
@@ -360,7 +370,120 @@ fn other_firmware_keeps_its_own_rules() {
     }
     isolated("other_firmware_keeps_its_own_rules", &[
         ("other BIOS", &[("LAB_BIOS", "KWCN53WW")], untouched),
-        ("other laptop", &[("LAB_TYPE", "83F2"), ("LAB_NAME", "Legion Pro 5 16IRX9"), ("LAB_BIOS", "N0CN30WW")], untouched),
+        ("other laptop without the list", &[("LAB_TYPE", "83F2"), ("LAB_NAME", "Legion Pro 5 16IRX9"), ("LAB_BIOS", "N0CN30WW"), ("LAB_NO_LIST", "1")], untouched),
+    ]);
+}
+
+/// cTGP and Dynamic Boost on a laptop whose tables nobody read: the firmware's list is the whole rule.
+#[test]
+fn gpu_limits_follow_the_firmware_list_on_every_model() {
+    const OTHER: [(&str, &str); 3] = [("LAB_TYPE", "83F2"), ("LAB_NAME", "Legion Pro 5 16IRX9"), ("LAB_BIOS", "N0CN30WW")];
+    const PRO7: [(&str, &str); 3] = [("LAB_TYPE", "83RU"), ("LAB_NAME", "Legion Pro 7 16AFR10H"), ("LAB_BIOS", "SMCN20WW")];
+    fn refused(cases: &[Value]) {
+        for values in cases { assert!(!apply(values.clone()), "{values}"); }
+        assert_eq!(sent(), [], "a refused request writes nothing");
+    }
+    isolated("gpu_limits_follow_the_firmware_list_on_every_model", &[
+        ("other laptop", &OTHER, || {
+            let status = &wmi::status(false)["values"];
+            assert_eq!([&status["ctgp"]["min"], &status["ctgp"]["max"], &status["ctgp"]["allowed"], &status["ctgp"]["writable"]],
+                [&json!(55), &json!(115), &json!([55, 80, 100, 115]), &json!(true)], "{status}");
+            assert_eq!(status["boost_up"]["allowed"], json!([10, 15, 20, 25]));
+            refused(&[json!({"ctgp": 83}), json!({"ctgp": 120}), json!({"boost_up": 12}), json!({"pl1_tau": 43}), json!({"ctgp": 80, "boost_up": 12})]);
+            assert!(wmi::check_power_attribute("gpu_nv_ctgp", 83).is_err() && wmi::check_power_attribute("gpu_nv_ctgp", 80).is_ok());
+            assert!(apply(json!({"ctgp": 115})));
+            assert_eq!(sent(), [(CTGP, 115)]);
+        }),
+        // 115 W with 15 W of Dynamic Boost: cTGP goes to 100 W, not to 115 - 25.
+        ("smaller Dynamic Boost", &[OTHER[0], OTHER[1], OTHER[2], ("LAB_GPU_MAX", "115")], || {
+            ec(|e| { e.small_gpu = true; e.boost = 15; e.ctgp = 75; });
+            let status = &wmi::status(false)["values"];
+            assert_eq!([&status["ctgp"]["max"], &status["boost_up"]["max"]], [&json!(100), &json!(15)], "{status}");
+            refused(&[json!({"boost_up": 20})]);
+            assert!(apply(json!({"ctgp": 100})));
+            assert_eq!(sent(), [(CTGP, 100)]);
+        }),
+        ("firmware says not writable", &OTHER, || {
+            ec(|e| e.denied = true);
+            assert_eq!(wmi::status(false)["values"]["ctgp"]["writable"], false);
+            refused(&[json!({"ctgp": 80})]);
+        }),
+        ("GPU off", &[OTHER[0], OTHER[1], OTHER[2], ("LAB_GPU_OFF", "1")], || {
+            let status = &wmi::status(false)["values"];
+            assert!(status["ctgp"].get("value").is_none() && status["ctgp"].get("allowed").is_none(), "{status}");
+            refused(&[json!({"ctgp": 80}), json!({"boost_up": 15})]);
+        }),
+        ("unread 16IRX8", &[("LAB_BIOS", "KWCN53WW")], || { refused(&[json!({"ctgp": 80})]); assert_eq!(EC.lock().unwrap().list_reads, 0); }),
+        ("16AFR10H", &PRO7, || { refused(&[json!({"ctgp": 83})]); assert!(apply(json!({"ctgp": 100}))); }),
+        // No list: the fixed limits, as before.
+        ("16AFR10H without the list", &[PRO7[0], PRO7[1], PRO7[2], ("LAB_NO_LIST", "1")], || {
+            kernel_attribute("gpu_nv_ctgp", 80, 0, 0);
+            kernel_attribute("gpu_nv_ppab", 25, 0, 0);
+            let status = &wmi::status(false)["values"];
+            assert_eq!([&status["ctgp"]["min"], &status["ctgp"]["max"], &status["boost_up"]["max"]], [&json!(5), &json!(115), &json!(25)], "{status}");
+            refused(&[json!({"ctgp": 116}), json!({"boost_up": 26})]);
+            assert!(apply(json!({"ctgp": 83, "boost_up": 12})));
+        }),
+    ]);
+}
+
+/// PL1 tau and the two temperature limits on a laptop whose tables nobody read: only what the firmware lists, and only
+/// where the kernel has no range.
+#[test]
+fn tau_and_temperature_limits_follow_the_firmware_list_on_every_model() {
+    const OTHER: [(&str, &str); 3] = [("LAB_TYPE", "83F2"), ("LAB_NAME", "Legion Pro 5 16IRX9"), ("LAB_BIOS", "N0CN30WW")];
+    const PRO7: [(&str, &str); 3] = [("LAB_TYPE", "83RU"), ("LAB_NAME", "Legion Pro 7 16AFR10H"), ("LAB_BIOS", "SMCN20WW")];
+    fn refused(cases: &[Value]) {
+        for values in cases { assert!(!apply(values.clone()), "{values}"); }
+        assert_eq!(sent(), [], "a refused request writes nothing");
+    }
+    fn all_three() -> [Value; 3] { [json!({"pl1_tau": 64}), json!({"cpu_temp": 90}), json!({"gpu_temp": 80})] }
+    fn open() {
+        let status = &wmi::status(false)["values"];
+        assert_eq!([&status["pl1_tau"]["allowed"], &status["pl1_tau"]["writable"]], [&json!(SECONDS), &json!(true)], "{status}");
+        for (key, min, max) in [("cpu_temp", 85, 100), ("gpu_temp", 75, 87)] {
+            assert_eq!([&status[key]["min"], &status[key]["max"], &status[key]["writable"]], [&json!(min), &json!(max), &json!(true)], "{key}: {status}");
+            refused(&[json!({key: min - 1}), json!({key: max + 1}), json!({key: 0})]);
+        }
+        refused(&[json!({"pl1_tau": 43}), json!({"pl1_tau": 0}), json!({"cpu_temp": 90, "pl1_tau": 43}), json!({"cpu_cl": 40}), json!({"ac_offset": 60})]);
+        assert_eq!(["ppt_pl1_tau", "cpu_temp", "gpu_temp"].map(wmi::gpu_wmae_key), [Some("pl1_tau"), Some("cpu_temp"), Some("gpu_temp")]);
+        assert!(apply(json!({"pl1_tau": 64, "cpu_temp": 90, "gpu_temp": 80})));
+        let mut writes = sent();
+        writes.sort_unstable();
+        assert_eq!(writes, [(CPU_TEMP, 90), (TAU, 64), (GPU_TEMP, 80)]);
+        ec(|e| e.lost = CPU_TEMP);
+        assert!(!apply(json!({"cpu_temp": 95, "pl1_tau": 56})));
+        ec(|e| { assert_eq!((e.cpu_temp, e.tau), (90, 64)); e.writes.clear(); });
+        std::fs::write(PROFILE, "balanced").unwrap();
+        refused(&all_three());
+    }
+    isolated("tau_and_temperature_limits_follow_the_firmware_list_on_every_model", &[
+        ("other laptop", &OTHER, open),
+        ("16AFR10H", &PRO7, open),
+        ("kernel range", &OTHER, || {
+            kernel_attribute("ppt_pl1_tau", 8, 1, 28);
+            kernel_attribute("cpu_temp", 97, 85, 100);
+            kernel_attribute("gpu_temp", 85, 75, 87);
+            assert_eq!(["ppt_pl1_tau", "cpu_temp", "gpu_temp"].map(wmi::gpu_wmae_key), [None; 3]);
+            assert!(wmi::status(false)["values"].get("pl1_tau").is_none());
+            assert!(!apply(json!({"pl1_tau": 64})) && apply(json!({"cpu_temp": 90, "gpu_temp": 80})));
+            assert_eq!(sent(), [], "the kernel's attributes were used");
+        }),
+        ("kernel without a range", &OTHER, || {
+            kernel_attribute("cpu_temp", 0, 0, 0);
+            assert!(apply(json!({"cpu_temp": 90})));
+            assert_eq!(sent(), [(CPU_TEMP, 90)]);
+        }),
+        ("firmware says not writable", &OTHER, || { ec(|e| e.denied = true); refused(&all_three()); }),
+        ("16AFR10H says not writable", &PRO7, || { ec(|e| e.denied = true); refused(&all_three()); }),
+        ("no lists", &[OTHER[0], OTHER[1], OTHER[2], ("LAB_NO_LIST", "1"), ("LAB_NO_RANGES", "1")], || refused(&all_three())),
+        ("16AFR10H without lists", &[PRO7[0], PRO7[1], PRO7[2], ("LAB_NO_LIST", "1"), ("LAB_NO_RANGES", "1")], || refused(&all_three())),
+        ("GPU off", &[OTHER[0], OTHER[1], OTHER[2], ("LAB_GPU_OFF", "1")], || {
+            refused(&[json!({"gpu_temp": 80})]);
+            assert!(wmi::status(false)["values"]["gpu_temp"].get("value").is_none());
+            assert!(apply(json!({"pl1_tau": 64, "cpu_temp": 90})));
+        }),
+        ("unread 16IRX8", &[("LAB_BIOS", "KWCN53WW")], || { refused(&all_three()); assert_eq!(EC.lock().unwrap().list_reads, 0); }),
     ]);
 }
 
