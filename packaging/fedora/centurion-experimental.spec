@@ -7,8 +7,10 @@
 # SELinux: the helpers in %{_libexecdir}/centurion get the default bin_t context, the same as
 # other pkexec targets there; no policy module is needed.
 
-# Cargo.toml strips the release binaries: nothing for a debuginfo package.
+# No debuginfo package, so no debug information for the helpers either: Fedora's default RUSTFLAGS generate it in full
+# (and override the strip of Cargo.toml), only for rpm to strip it again.
 %global debug_package %{nil}
+%global rustflags_debuginfo 0
 %global _vpath_srcdir gui
 %global _vpath_builddir gui/build
 %global units centurion-boot-guard.service nvcurve-autoload.service centurion-tune.service centurion-netguard.service centurion-intel-uv.service centurion-intel-uv-daemon.service centurion-calibrate-boot.service
@@ -46,6 +48,8 @@ Recommends:     pigz
 Recommends:     zstd
 Recommends:     vulkan-loader
 Recommends:     pulseaudio-utils
+# Hardware report (centurion-collect).
+Recommends:     python3
 Suggests:       mangohud
 # Encrypted backups, MQTT export, screen settings of Scenes.
 Suggests:       age

@@ -83,6 +83,13 @@ if (( BUILD )); then
         fi
         PROFDATA=$(llvm_find llvm-profdata || true)
         if [[ -z $PROFDATA ]] && (( PGO )); then echo "!! llvm-profdata not found — building without PGO" >&2; PGO=0; fi
+        # Its profiling runtime is a package of its own on some distributions; without it the training build fails at the link.
+        if (( PGO )); then
+            probe=$(mktemp)
+            "$CLANGXX" -x c++ -fprofile-generate ${LLDBIN:+--ld-path="$LLDBIN"} -o "$probe" - <<<'int main() {}' 2>/dev/null \
+                || { echo "!! clang's profiling runtime (compiler-rt) not found — building without PGO" >&2; PGO=0; }
+            rm -f "$probe"
+        fi
     fi
     # A build dir configured with the other compiler cannot be reused.
     for d in gui/build gui/build-pgo; do
@@ -123,10 +130,11 @@ if (( BUILD )); then
         rm -rf "$rt"
         prof=gui/build-pgo/profile
         if compgen -G "$prof/*.profraw" >/dev/null; then    # clang
-            as_user "$PROFDATA" merge -o "$prof/default.profdata" "$prof"/*.profraw
+            # An unreadable profile (killed run, llvm-profdata of another version) counts as none.
+            as_user "$PROFDATA" merge -o "$prof/default.profdata" "$prof"/*.profraw || rm -rf "$prof"
         fi
         if [[ -z $(find "$prof" -type f 2>/dev/null | head -1) ]]; then
-            echo "!! training produced no profile — building without PGO" >&2
+            echo "!! training produced no usable profile — building without PGO" >&2
             gui_cmake gui/build ""
         else
             gui_cmake gui/build use
