@@ -24,6 +24,7 @@
 #include "dialogsizes.h"
 #include "steadybar.h"
 #include "i18n.h"
+#include "healthtab.h"
 #include "mainwindow.h"
 #include "screenportal.h"
 #include "sysinfo.h"
@@ -497,17 +498,33 @@ int main(int argc, char **argv) {
     // Dev aid: CENTURION_SCREENSHOT=/path.png renders the window once and exits.
     if (const QByteArray shot = qgetenv("CENTURION_SCREENSHOT"); !shot.isEmpty())
         QTimer::singleShot(1500, &app, [&win, &app, shot] { win.grab().save(QString::fromLocal8Bit(shot)); app.quit(); });
-    // Build aid (install.sh --pgo): walk every tab and sub-tab, render each a
-    // few times, then quit — a representative profile for the GUI's hot paths.
+    // Build aid (install.sh --pgo): walk every tab, sub-tab and Health page, render each
+    // a few times, then quit — a representative profile for the GUI's hot paths.
     if (const int rounds = qEnvironmentVariableIntValue("CENTURION_PGO_TRAIN"); rounds > 0)
         QTimer::singleShot(1000, &app, [&win, &app, rounds] {
-            for (int r = 0; r < rounds; ++r)
+            const auto render = [&win] {
+                QCoreApplication::processEvents();
+                (void)win.grab();
+            };
+            for (int r = 0; r < rounds; ++r) {
                 for (QTabWidget *t : win.findChildren<QTabWidget *>())
                     for (int i = 0; i < t->count(); ++i) {
                         t->setCurrentIndex(i);
-                        QCoreApplication::processEvents();
-                        (void)win.grab();
+                        render();
                     }
+                // Health keeps its pages behind a rail, not in tabs. Its tools are left out: opening one runs its command.
+                win.showTab(QStringLiteral("Health"));
+                for (const auto &entry : win.health()->navigationEntries()) {
+                    if (!entry.target.startsWith(QLatin1String("page:"))) continue;
+                    win.health()->openNavigationTarget(entry.target);
+                    render();
+                    for (QTabWidget *t : win.health()->findChildren<QTabWidget *>())
+                        for (int i = 0; t->isVisible() && i < t->count(); ++i) {
+                            t->setCurrentIndex(i);
+                            render();
+                        }
+                }
+            }
             app.quit();
         });
     const int rc = app.exec();

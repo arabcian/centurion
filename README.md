@@ -315,7 +315,7 @@ ctest --test-dir gui/build --output-on-failure
 ```
 
 All CI checks on your own computer, without root: `scripts/ci-local.sh`. To test several pull requests in one round,
-merged into `experimental` in a worktree of their own: `scripts/ci-local.sh --prs 71 72`. `--base main` uses the 0.9.1 line instead.
+merged into `experimental` in a worktree of their own: `scripts/ci-local.sh --prs 71 72`. `--base main` uses the 0.9.x line instead.
 
 CI includes Rust and GUI checks. Passing software tests does not qualify a hardware write on a new model. How to help: [CONTRIBUTING.md](CONTRIBUTING.md). Security problems: [SECURITY.md](SECURITY.md).
 
