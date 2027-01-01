@@ -5,6 +5,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Changed
+- **cTGP and Dynamic Boost take their limits from the BIOS on every model.** The firmware's own list of values for the fitted GPU was only read on the
+  Legion Pro 5 16IRX8. Now it is asked for everywhere, and only listed values are written. A BIOS without the list keeps the fixed limits. Models whose
+  ACPI tables nobody has read can set these limits too when their BIOS lists them and does not mark them as not writable. A scene with a value that is
+  not listed is refused; the message names the accepted ones. Not tried on a laptop yet.
+- **The cTGP ceiling subtracts the GPU's real Dynamic Boost,** the highest value the BIOS lists, instead of always 25 W.
+
 ## [2027.1.0] - 2027-01-01
 
 Published as a beta.
