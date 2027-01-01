@@ -24,6 +24,9 @@
 //! attribute (KWCN_LIMITS): the CPU limit under CPU+GPU load, the CPU and GPU temperature limits and the
 //! CPU+GPU total offset. Their ranges are the firmware's own LENOVO_CAPABILITY_DATA_01 list.
 //!
+//! What cTGP and Dynamic Boost may be is asked of the firmware on every model (LENOVO_DISCRETE_DATA, allowed_values).
+//! The fixed numbers below are for firmware without that list.
+//!
 //! Reads always come back through the same channel that owns the knob (sysfs
 //! for ranged, WMAE-get for unranged), so the tab shows the true value even
 //! when the sysfs current_value of an unranged attribute is stale.
@@ -38,12 +41,13 @@ const ACPI_CALL: &str = "/proc/acpi/call";
 
 /// cTGP range. The legal ceiling depends on the GPU model: the vBIOS max power
 /// limit (nvidia-smi) minus the Dynamic Boost ceiling, e.g. RTX 5080 Laptop
-/// 175 W → 150 W. Read live while the dGPU is awake and cached, so the range
+/// 175 W → 150 W. That ceiling is the highest one the firmware lists, or DYN_BOOST_MAX.
+/// The vBIOS limit is read live while the dGPU is awake and cached, so the range
 /// is still right while it sleeps; CTGP_FALLBACK_MAX only before first probe.
 pub const CTGP_MIN: i64 = 5;
 pub const CTGP_FALLBACK_MAX: i64 = 150;
 const DYN_BOOST_MAX: i64 = 25;
-const CTGP_CACHE: &str = "/var/cache/centurion/ctgp_max_v2.json";
+const CTGP_CACHE: &str = "/var/cache/centurion/gpu_max_v3.json";
 
 /// The driver prints '?' in place of an identifier it has not read yet: that names no GPU.
 fn known_id(v: &str) -> bool { !v.contains('?') }
@@ -70,29 +74,37 @@ fn ctgp_cap() -> Option<i64> {
     cached_ctgp_cap().or_else(|| live_ctgp_cap(true))
 }
 
-fn cache_cap_for(v: &Value, identity: &str) -> Option<i64> {
+fn cached_max_for(v: &Value, identity: &str) -> Option<i64> {
     if v["identity"].as_str()? != identity { return None; }
-    v["cap"].as_i64().filter(|&c| c == 0 || (CTGP_MIN..=CTGP_FALLBACK_MAX).contains(&c))
+    v["max"].as_i64().filter(|&max| max > 0)
+}
+
+/// 0 = the GPU's budget leaves no room for a cTGP. `boost` is the highest Dynamic Boost of this GPU.
+fn cap_from(max: i64, boost: i64) -> i64 {
+    if max < CTGP_MIN + boost { 0 } else { (max - boost).min(CTGP_FALLBACK_MAX) }
+}
+
+fn boost_max() -> i64 {
+    feat("boost_up").and_then(allowed_values).and_then(|list| list.last().copied()).unwrap_or(DYN_BOOST_MAX)
 }
 
 fn cached_ctgp_cap() -> Option<i64> {
     let identity = ctgp_identity()?;
     let v: Value = serde_json::from_str(&crate::read_root_file(CTGP_CACHE, 4096)?).ok()?;
-    cache_cap_for(&v, &identity)
+    cached_max_for(&v, &identity).map(|max| cap_from(max, boost_max()))
 }
 
 fn live_ctgp_cap(cache: bool) -> Option<i64> {
-    let (_, maxp, _) = nvidia_power_limits()?;
-    let cap = if maxp < CTGP_MIN + DYN_BOOST_MAX { 0 } else { (maxp - DYN_BOOST_MAX).min(CTGP_FALLBACK_MAX) };
+    let (_, max, _) = nvidia_power_limits()?;
     if cache {
         if let Some(identity) = ctgp_identity() {
-            let record = json!({"identity": identity, "cap": cap});
+            let record = json!({"identity": identity, "max": max});
             if crate::secure_dir("/var/cache/centurion").is_ok() {
                 let _ = crate::write_root_file(CTGP_CACHE, record.to_string().as_bytes());
             }
         }
     }
-    Some(cap)
+    Some(cap_from(max, boost_max()))
 }
 
 fn write_ctgp_cap() -> Option<i64> {
@@ -883,11 +895,15 @@ fn discrete_values() -> Option<&'static [(u32, i64)]> {
     }).as_deref()
 }
 
-/// The only values a GPU limit or PL1 tau may take on the 16IRX8. Not boost_down: that BIOS sets
-/// EC0.G1PL back to 0 right after writing it.
+/// The only values a limit may take, from the firmware: cTGP and Dynamic Boost on every model, PL1 tau on the 16IRX8.
+/// None where the firmware has no list; the fixed limits apply then. Not boost_down on the 16IRX8: that BIOS sets
+/// EC0.G1PL back to 0 right after writing it. Elsewhere the list is only asked for while the dGPU is usable, as
+/// every other GPU call of a firmware whose tables were not read.
 fn allowed_values(f: &Feat) -> Option<Vec<i64>> {
-    if !f.via_acpi || f.key == "boost_down" || !crate::machine::kwcn_firmware() { return None; }
-    allowed_in(discrete_values()?, f.id)
+    if !f.via_acpi { return None; }
+    let asked = if crate::machine::kwcn_firmware() { f.key != "boost_down" }
+        else { is_gpu(f) && crate::machine::unread_firmware().is_none() && crate::dgpu_usable() };
+    allowed_in(asked.then(discrete_values)??, f.id)
 }
 
 /// LENOVO_CAPABILITY_DATA_01: the range of every limit per thermal mode, six u32 per instance: id (mode in the second
@@ -922,6 +938,11 @@ fn range_list() -> Option<&'static [RangeRow]> {
         let _ = crate::secure_dir("/run/centurion").and_then(|_| crate::write_root_file(RANGE_CACHE, json!(list).to_string().as_bytes()));
         Some(list)
     }).as_deref()
+}
+
+/// Whether the firmware's range list names this limit in Custom mode and does not mark it readable and writable.
+fn firmware_denies(f: &Feat) -> bool {
+    range_list().is_some_and(|list| list.iter().any(|r| r[0] == f.id | 0xFF00 && r[1] & 7 != 7))
 }
 
 /// The firmware's own range of a KWCN_LIMITS row. Without one it is never written through WMAE.
@@ -967,11 +988,11 @@ fn power_wmae_access(f: &Feat) -> bool {
         if caps.is_some_and(|list| list.iter().any(|c| c.id == f.id)) {
             return power_capability(caps, f.id, false);
         }
-        // 16IRX8: its DSDT handles these ids and it lists their values. No kernel attribute is asked for:
-        // lenovo-wmi-other before Linux 7.1 does not find this BIOS's entries. An implausible live value
-        // is no baseline to roll back to.
+        // The firmware lists the values of these ids, so its method handles them. No kernel attribute is asked for:
+        // lenovo-wmi-other before Linux 7.1 does not find the 16IRX8's entries. An implausible live value
+        // is no baseline to roll back to. Where the tables were not read, the firmware's own "not writable" counts.
         if allowed_values(f).is_some() {
-            return (!is_gpu(f) || crate::dgpu_usable()) && wmi().has_other && wmi().other == "\\_SB.GZFD.WMAE"
+            return (crate::machine::kwcn_firmware() || crate::machine::verified_firmware() || !firmware_denies(f)) && (!is_gpu(f) || crate::dgpu_usable()) && wmi().has_other && wmi().other == "\\_SB.GZFD.WMAE"
                 && wmae_get(f.id).is_ok_and(|v| (f.lo..=f.hi).contains(&v));
         }
         return is_gpu(f) && crate::dgpu_usable() && kernel_gpu_power_confirmed(f);
@@ -2372,13 +2393,14 @@ mod tests {
     }
 
     #[test]
-    fn ctgp_cache_requires_matching_identity_and_safe_cap() {
+    fn ctgp_cache_requires_matching_identity_and_a_limit() {
         assert!(known_id("GPU-0a1b") && !known_id("GPU-????????-????") && !known_id("??.??.??.??.??"));
-        let v = json!({"identity":"83RU|SMCN19WW|GPU-A","cap":150});
-        assert_eq!(cache_cap_for(&v, "83RU|SMCN19WW|GPU-A"), Some(150));
-        assert_eq!(cache_cap_for(&v, "83RU|SMCN20WW|GPU-A"), None);
-        assert_eq!(cache_cap_for(&v, "83RU|SMCN19WW|GPU-B"), None);
-        assert_eq!(cache_cap_for(&json!({"identity":"x","cap":151}),"x"), None);
+        let v = json!({"identity":"83RU|SMCN19WW|GPU-A","max":175});
+        assert_eq!(cached_max_for(&v, "83RU|SMCN19WW|GPU-A"), Some(175));
+        assert_eq!(cached_max_for(&v, "83RU|SMCN20WW|GPU-A"), None);
+        assert_eq!(cached_max_for(&v, "83RU|SMCN19WW|GPU-B"), None);
+        assert_eq!(cached_max_for(&json!({"identity":"x","max":0}),"x"), None);
+        assert_eq!([cap_from(175, 25), cap_from(115, 25), cap_from(115, 15), cap_from(300, 25), cap_from(29, 25)], [150, 90, 100, 150, 0]);
     }
 
     #[test]

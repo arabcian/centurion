@@ -121,8 +121,8 @@ static QString gpuHelperPath() { return privileged::helperPath(QStringLiteral("l
 
 // Attributes lenovo-wmi-other lists with min=max=step=0: the kernel rejects any
 // sysfs write to them (EINVAL). They are written through \_SB.GZFD.WMAE instead.
-// Ranges: Dynamic Boost ceiling/floor 0..25 W (as Legion Space shows them);
-// cTGP 5..150 until the helper reports this GPU model's own ceiling.
+// Ranges: only until the helper has read the firmware's own list of values (wmiAllowed), and for firmware without one:
+// Dynamic Boost ceiling/floor 0..25 W (as Legion Space shows them), cTGP 5..150 or this GPU model's own ceiling.
 // Lower bound 1, never 0: writing 0 makes the firmware treat the feature as off
 // and the kernel drops the attribute from sysfs (only a Windows power-profile
 // reset brought it back). The helpers refuse 0 as well.
@@ -885,7 +885,7 @@ void FwattrTab::rebuild() {
                                   .arg(a.name).arg(a.min).arg(a.max).arg(a.step).arg(a.def);
                 if (a.viaWmi() && kwcnKnob(a.name) && a.name != QLatin1String("ppt_pl1_tau")) tip = a.name + QLatin1Char('\n') + kwcnTip(a.name);
                 else if (a.viaWmi() && a.ranged) tip += QStringLiteral("\n⚙ read and written via Lenovo WMI (acpi_call): the kernel's value is not this BIOS's");
-                else if (a.viaWmi()) tip += QStringLiteral("\n⚙ no firmware range — written via Lenovo WMI (acpi_call), range %1–%2").arg(a.wmiMin).arg(a.wmiMax);
+                else if (a.viaWmi()) tip += QStringLiteral("\n⚙ the kernel gives no range — read and written via Lenovo WMI (acpi_call)");
                 else if (a.readOnly) tip += QStringLiteral("\n🔒 read-only here: a status value, or a write that is a hardware action (dgpu_enable hot-unplugs the GPU)");
                 else if (!a.ranged) tip += a.max == 0 && a.current == 0 && a.def == 0 ? QStringLiteral("\nthe firmware reports 0 for the value, the range and the default: this BIOS does not use the limit")
                                                                        : QStringLiteral("\n⚠ firmware reports no valid range for this attribute");
@@ -1027,8 +1027,8 @@ void FwattrTab::rebuild() {
                 auto *note = new QLabel(tr("<span style='color:%1'>⚙</span> <b>cTGP</b>, <b>power performance aware boost</b> and <b>GPU to CPU dynamic "
                     "boost</b> are reported by the firmware without a valid range (min = max = 0), so the kernel refuses "
                     "to write them through sysfs. These three are written directly through the Lenovo WMI method "
-                    "(<tt>\\_SB.GZFD.WMAE</tt>) with <tt>acpi_call</tt> and read back from it. Boost limits use 1–25 W (0 is never written: the firmware would drop the attribute); "
-                    "cTGP range follows the GPU model: 5 W up to its vBIOS max power limit minus Dynamic Boost (150 W on an RTX 5080 Laptop). "
+                    "(<tt>\\_SB.GZFD.WMAE</tt>) with <tt>acpi_call</tt> and read back from it. The values come from the firmware's own list. Firmware without one gets fixed limits: Dynamic Boost 1–25 W, "
+                    "cTGP from 5 W up to the vBIOS max power limit of the GPU minus Dynamic Boost (150 W on an RTX 5080 Laptop). 0 is never written: the firmware would drop the attribute. "
                     "Needs the <tt>acpi_call</tt> module.").arg(theme::PURPLE));
                 note->setTextFormat(Qt::RichText);
                 note->setWordWrap(true);
@@ -1443,8 +1443,8 @@ void FwattrTab::readWmi(const QJsonObject &requested) {
                 const int v = value.toInt();
                 row.info.current = v;
                 row.info.capturedAt = QDateTime::currentDateTime().toString(Qt::ISODate);
-                // Range from the helper: for cTGP it follows the GPU model (vBIOS
-                // max power limit minus Dynamic Boost), cached while the dGPU sleeps.
+                // Range from the helper: the firmware's own list, or for cTGP the vBIOS
+                // max power limit minus Dynamic Boost, cached while the dGPU sleeps.
                 if (o.contains("min") && o.contains("max")) {
                     const int lo = std::max(1, o.value("min").toInt()), hi = std::max(lo, o.value("max").toInt());
                     row.info.wmiMin = lo; row.info.wmiMax = hi;
