@@ -285,29 +285,31 @@ endif()
 if(CENTURION_NATIVE)
     target_compile_options(centurion PRIVATE -march=native -mtune=native)
 endif()
+# Used by the window and by the collector that runs in every session.
+add_library(centurion-harden INTERFACE)
 if(CENTURION_HARDEN)
     # PIE via -pie on the link only. POSITION_INDEPENDENT_CODE put -fPIE on the link line, and with
     # LTO the final codegen followed it: copy relocations of Qt data (staticMetaObject, ...), which
     # Qt6 does not support -- the GUI crashed in the QApplication constructor. The objects are
     # already -fPIC (Qt6::Core adds it), which a PIE executable accepts.
-    target_link_options(centurion PRIVATE -pie)
-    target_compile_options(centurion PRIVATE
+    target_link_options(centurion-harden INTERFACE -pie)
+    target_compile_options(centurion-harden INTERFACE
         -fstack-protector-strong -fstack-clash-protection
         $<$<NOT:$<CONFIG:Debug>>:-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3>)
     include(CheckCXXCompilerFlag)
     # libstdc++ bounds checks (vector/string/array operator[], front/back on empty containers):
     # an out-of-range index aborts instead of corrupting memory. Ignored by other C++ libraries.
-    target_compile_definitions(centurion PRIVATE _GLIBCXX_ASSERTIONS)
+    target_compile_definitions(centurion-harden INTERFACE _GLIBCXX_ASSERTIONS)
     # Zero-initialise automatic variables (GCC 12+, clang 16+); skipped where unsupported.
     check_cxx_compiler_flag(-ftrivial-auto-var-init=zero _autoinit)
     if(_autoinit)
-        target_compile_options(centurion PRIVATE -ftrivial-auto-var-init=zero)
+        target_compile_options(centurion-harden INTERFACE -ftrivial-auto-var-init=zero)
     endif()
     check_cxx_compiler_flag(-fcf-protection=full _cet)
     if(_cet)
-        target_compile_options(centurion PRIVATE -fcf-protection=full)
+        target_compile_options(centurion-harden INTERFACE -fcf-protection=full)
     endif()
-    target_link_options(centurion PRIVATE -Wl,-z,relro,-z,now -Wl,-z,noexecstack)
+    target_link_options(centurion-harden INTERFACE -Wl,-z,relro,-z,now -Wl,-z,noexecstack)
 endif()
 # GCC names each .gcda after the *object's full path*, and the instrumented
 # and the final build live in different build directories (build-pgo vs
@@ -339,7 +341,7 @@ elseif(CENTURION_PGO STREQUAL "use")
 elseif(NOT CENTURION_PGO STREQUAL "")
     message(FATAL_ERROR "CENTURION_PGO must be '', 'generate' or 'use'")
 endif()
-target_link_libraries(centurion PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::DBus ${CMAKE_DL_LIBS})
+target_link_libraries(centurion PRIVATE centurion-harden Qt6::Widgets Qt6::Network Qt6::Svg Qt6::DBus ${CMAKE_DL_LIBS})
 # Per-window placement on Plasma Wayland. Keep X11 and other desktop builds independent of KDE.
 find_package(LayerShellQt 6.6 QUIET)
 if(TARGET LayerShellQt::Interface)
@@ -405,7 +407,7 @@ set(CENTURION_DIAG_SOURCES src/diagreport.cpp src/diagsources.cpp src/advanceddi
 # HC23 process samples while the user is logged in, with or without the window (Qt Core only, user rights).
 add_executable(centurion-health-collector src/healthcollector.cpp src/healthcenter.cpp src/healthcenter_incidents.cpp
     src/healthcenter_power.cpp src/healthcenter_system.cpp src/flightrec.cpp ${CENTURION_DIAG_SOURCES})
-target_link_libraries(centurion-health-collector PRIVATE Qt6::Core)
+target_link_libraries(centurion-health-collector PRIVATE centurion-harden Qt6::Core)
 target_compile_definitions(centurion-health-collector PRIVATE QT_NO_KEYWORDS)
 target_compile_options(centurion-health-collector PRIVATE -Wall -Wextra -Wpedantic)
 install(TARGETS centurion-health-collector RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
