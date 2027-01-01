@@ -135,7 +135,7 @@ static const WmiKnob WMI_KNOBS[] = {
     // legion_wmi::KWCN_LIMITS. These bounds only hold until the helper has read the firmware's own list.
     {"ppt_cpu_cl", "cpu_cl", 5, 200}, {"cpu_temp", "cpu_temp", 60, 105}, {"gpu_temp", "gpu_temp", 60, 95}, {"gpu_nv_ac_offset", "ac_offset", 1, 150},
 };
-/// The knobs that exist only on the 16IRX8.
+/// Not among the GPU limits every model has: all five on the 16IRX8, three of them elsewhere (listedHere).
 static bool kwcnKnob(const QString &attr) {
     return attr == QLatin1String("ppt_pl1_tau") || attr == QLatin1String("ppt_cpu_cl") || attr == QLatin1String("cpu_temp")
         || attr == QLatin1String("gpu_temp") || attr == QLatin1String("gpu_nv_ac_offset");
@@ -179,9 +179,18 @@ static bool kwcnFirmware() {
     const QString machine = rangeCacheMachine();
     return machine.startsWith(QLatin1String("82WK")) && (machine.endsWith(QLatin1String("|KWCN47WW")) || machine.endsWith(QLatin1String("|KWCN54WW")));
 }
-/// PL1 tau and the four limits after it are written only on the BIOS whose tables list their values
-/// (legion_wmi::allowed_values, firmware_range).
-static bool knobHere(const WmiKnob &k) { return !kwcnKnob(QString::fromLatin1(k.attr)) || kwcnFirmware(); }
+/// Other models: PL1 tau and the temperature limits once the helper has found them in the firmware's own lists
+/// (legion_wmi::allowed_values, own_limit). Recorded by readWmi(), so a scene finds them before the page was opened.
+static bool openElsewhere(const QString &attr) {
+    return attr == QLatin1String("ppt_pl1_tau") || attr == QLatin1String("cpu_temp") || attr == QLatin1String("gpu_temp");
+}
+static bool listedHere(const QString &attr, const QJsonObject &cache) {
+    return openElsewhere(attr) && cache.value(attr).toObject().value("wmi_listed").toBool();
+}
+static bool knobHere(const WmiKnob &k, const QJsonObject &cache) {
+    const QString attr = QString::fromLatin1(k.attr);
+    return !kwcnKnob(attr) || kwcnFirmware() || listedHere(attr, cache);
+}
 /// PL1 and PL2 there: the kernel's current_value is not the firmware's (legion_wmi::kernel_id_misses).
 static bool kernelIdMisses(const QString &attr) {
     return (attr == QLatin1String("ppt_pl1_spl") || attr == QLatin1String("ppt_pl2_sppt")) && kwcnFirmware();
@@ -226,6 +235,7 @@ static std::optional<int> readInt(const QString &p) {
 
 QList<FwAttr> FwattrTab::discover() {
     QList<FwAttr> out;
+    const QJsonObject cache = readRangeCache();
     const QDir base(BASE);
     for (const QString &dev : base.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDir::Name)) {
         const QDir attrs(base.filePath(dev) + QStringLiteral("/attributes"));
@@ -246,9 +256,9 @@ QList<FwAttr> FwattrTab::discover() {
             if (f.ranged && kernelIdMisses(name)) {
                 f.wmiKey = name == QLatin1String("ppt_pl1_spl") ? QStringLiteral("spl") : QStringLiteral("sppt");
                 f.wmiMin = f.min; f.wmiMax = f.max;
-            } else if (!f.ranged || ((f.current < f.min || f.current > f.max) && kwcnKnob(name) && name != QLatin1String("ppt_pl1_tau")))
+            } else if (!f.ranged || ((f.current < f.min || f.current > f.max) && kwcnKnob(name) && name != QLatin1String("ppt_pl1_tau") && kwcnFirmware()))
                 for (const WmiKnob &k : WMI_KNOBS)
-                    if (name == QLatin1String(k.attr) && knobHere(k)) { f.wmiKey = QString::fromLatin1(k.key); f.wmiMin = k.lo; f.wmiMax = k.hi; }
+                    if (name == QLatin1String(k.attr) && knobHere(k, cache)) { f.wmiKey = QString::fromLatin1(k.key); f.wmiMin = k.lo; f.wmiMax = k.hi; }
             out.append(f);
         }
     }
@@ -256,10 +266,9 @@ QList<FwAttr> FwattrTab::discover() {
     // Attributes missing from sysfs that are still reachable over WMAE.
     if (!wmaeAvailable()) return out;
     auto have = [&](const char *attr) { return std::any_of(out.cbegin(), out.cend(), [&](const FwAttr &a) { return a.name == QLatin1String(attr); }); };
-    const QJsonObject cache = readRangeCache();
     const QString dev = out.isEmpty() ? cache.value("_device").toString(QStringLiteral("lenovo-wmi-other-0")) : out.first().device;
     for (const WmiKnob &k : WMI_KNOBS) {
-        if (have(k.attr) || !knobHere(k)) continue;
+        if (have(k.attr) || !knobHere(k, cache)) continue;
         const QJsonObject c = cache.value(QLatin1String(k.attr)).toObject();
         FwAttr f;
         f.device = dev; f.name = QString::fromLatin1(k.attr);
@@ -281,10 +290,13 @@ QList<FwAttr> FwattrTab::discover() {
     return out;
 }
 
-/// What the row of the 16IRX8's own limits says. From the ACPI tables of its BIOS; none of it was measured.
+/// What the row of a kwcnKnob says. From the ACPI tables of the 16IRX8 and 16AFR10H; none of it was measured.
 static QString kwcnTip(const QString &attr) {
+    if (attr == QLatin1String("ppt_pl1_tau"))
+        return FwattrTab::tr("How long the CPU may stay above PL1 before it is held to it. Written through Lenovo WMI (acpi_call) in Custom only and read back; "
+                             "only the values this BIOS lists are accepted. On AMD the firmware may store the value without using it.");
     const QString about = attr == QLatin1String("ppt_cpu_cl") ? FwattrTab::tr("CPU power limit the firmware applies instead of PL1 while CPU and GPU are both loaded, as in games.")
-        : attr == QLatin1String("cpu_temp") ? FwattrTab::tr("CPU temperature limit. The firmware writes it into the same CPU register as Optimizations (cpu.tcc_offset) and "
+        : attr == QLatin1String("cpu_temp") ? FwattrTab::tr("CPU temperature limit. The firmware can write it into the same CPU register as Optimizations (cpu.tcc_offset) and "
                                                             "Intel Undervolt: the last write counts, so set it in one place only.")
         : attr == QLatin1String("gpu_temp") ? FwattrTab::tr("Temperature at which the NVIDIA GPU slows down. Needs the GPU to be on.")
         : FwattrTab::tr("Power CPU and GPU may draw together beyond the base budget. Only with the full-power adapter: a higher value can drain the "
@@ -883,7 +895,7 @@ void FwattrTab::rebuild() {
                 auto *label = new QLabel(board ? look.title : a.displayName);
                 QString tip = QStringLiteral("%1\nmin=%2  max=%3  step=%4  default=%5")
                                   .arg(a.name).arg(a.min).arg(a.max).arg(a.step).arg(a.def);
-                if (a.viaWmi() && kwcnKnob(a.name) && a.name != QLatin1String("ppt_pl1_tau")) tip = a.name + QLatin1Char('\n') + kwcnTip(a.name);
+                if (a.viaWmi() && kwcnKnob(a.name)) tip = a.name + QLatin1Char('\n') + kwcnTip(a.name);
                 else if (a.viaWmi() && a.ranged) tip += QStringLiteral("\n⚙ read and written via Lenovo WMI (acpi_call): the kernel's value is not this BIOS's");
                 else if (a.viaWmi()) tip += QStringLiteral("\n⚙ the kernel gives no range — read and written via Lenovo WMI (acpi_call)");
                 else if (a.readOnly) tip += QStringLiteral("\n🔒 read-only here: a status value, or a write that is a hardware action (dgpu_enable hot-unplugs the GPU)");
@@ -1417,7 +1429,18 @@ void FwattrTab::readWmi(const QJsonObject &requested) {
                 if (!match) showStatus(QStringLiteral("⚠ %1: WMAE reads %2 but sysfs %3 — its WMI fallback stays off.")
                                            .arg(attr).arg(o.value("wmae").toInt()).arg(o.value("value").toInt()), 10000);
             }
-            if (changed) writeRangeCache(cache);
+            bool found = false;
+            for (auto it = vals.begin(); it != vals.end() && !kwcnFirmware(); ++it) {
+                const QJsonObject o = it.value().toObject();
+                const QString attr = o.value("attr").toString();
+                if (!openElsewhere(attr) || !o.value("via_acpi").toBool() || listedHere(attr, cache)) continue;
+                QJsonObject c = cache.value(attr).toObject();
+                c["wmi_listed"] = true;
+                cache[attr] = c;
+                found = true;
+            }
+            if (changed || found) writeRangeCache(cache);
+            if (found) { refreshOnEntry(); return; }  // once per machine and BIOS: the rows are drawn now, and read again
         }
         for (Row &row : rows_) {
             if (!row.info.viaWmi()) continue;

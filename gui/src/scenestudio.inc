@@ -72,6 +72,7 @@ static QString recoveryHeld(const QString &game) {
 
 void SceneEngine::verifyPower(const Scene &s, Done done) {
     QStringList errors, verified, unknown;
+    QMap<QString, QString> viaWmi;  // attribute → helper key: the kernel's value is not the firmware's
     const auto current = pp::currentProfile(pp::primaryHandler());
     if (!s.platformProfile.isEmpty()) {
         if (!current || current->isEmpty()) errors << tr("profile unreadable");
@@ -80,24 +81,42 @@ void SceneEngine::verifyPower(const Scene &s, Done done) {
     }
     if (!s.firmware.isEmpty()) {
         QMap<QString, int> values;
-        for (const auto &a : FwattrTab::discover())
-            if (a.ranged && !a.viaWmi()) values.insert(a.name, a.current);
+        for (const auto &a : FwattrTab::discover()) {
+            if (a.viaWmi() && s.firmware.contains(a.name)) viaWmi.insert(a.name, a.wmiKey);
+            else if (a.ranged) values.insert(a.name, a.current);
+        }
         for (auto it = s.firmware.begin(); it != s.firmware.end(); ++it) {
+            if (viaWmi.contains(it.key())) continue;
             if (!values.contains(it.key())) unknown << it.key();
             else if (values.value(it.key()) != it.value()) errors << tr("%1 differs").arg(it.key());
             else verified << it.key();
         }
     }
-    QStringList report = errors;
-    if (!verified.isEmpty()) report << tr("confirmed: %1").arg(verified.join(", "));
-    if (!unknown.isEmpty()) report << tr("unverified: %1").arg(unknown.join(", "));
-    if (errors.isEmpty()) {
-        QStringList confirmed{"Power profile"};
-        if (unknown.isEmpty()) confirmed << "Firmware limits";
-        else stepDisposition_ = "partly_verified";
-        confirmSteps(confirmed);
-    }
-    done(errors.isEmpty(), report.join(" · "));
+    const auto finish = [this, done](const QStringList &errors, const QStringList &verified, const QStringList &unknown) {
+        QStringList report = errors;
+        if (!verified.isEmpty()) report << tr("confirmed: %1").arg(verified.join(", "));
+        if (!unknown.isEmpty()) report << tr("unverified: %1").arg(unknown.join(", "));
+        if (errors.isEmpty()) {
+            QStringList confirmed{"Power profile"};
+            if (unknown.isEmpty()) confirmed << "Firmware limits";
+            else stepDisposition_ = "partly_verified";
+            confirmSteps(confirmed);
+        }
+        done(errors.isEmpty(), report.join(" · "));
+    };
+    if (viaWmi.isEmpty()) { finish(errors, verified, unknown); return; }
+    // Read-only. No answer (acpi_call missing, GPU off) leaves a limit unverified; another value is a mismatch, as above.
+    privileged::runUntilExit(privileged::helperPath("legion-gpu-helper"), QJsonObject{{"op", "status"}}, this,
+        [=, wanted = s.firmware](const privileged::Result &r) mutable {
+            const auto values = r.ok() ? r.json.value("values").toObject() : QJsonObject();
+            for (auto it = viaWmi.cbegin(); it != viaWmi.cend(); ++it) {
+                const auto value = values.value(it.value()).toObject().value("value");
+                if (!value.isDouble() || value.toInt() <= 0) unknown << it.key();
+                else if (value.toInt() != wanted.value(it.key())) errors << tr("%1 differs").arg(it.key());
+                else verified << it.key();
+            }
+            finish(errors, verified, unknown);
+        });
 }
 
 void SceneEngine::verifyFan(bool want, Done done) {

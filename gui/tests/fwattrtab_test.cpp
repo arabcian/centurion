@@ -70,6 +70,8 @@ int firmwareHelper(char **argv) {
         if (ec.contains("spl")) values["spl"] = QJsonObject{{"min", 15}, {"max", 120}, {"value", ec.value("spl")}, {"writable", true}};
         if (ec.contains("cpu_cl")) values["cpu_cl"] = QJsonObject{{"min", 15}, {"max", 110}, {"step", 1}, {"default", 55}, {"value", ec.value("cpu_cl")}, {"writable", true}};
         if (ec.contains("cpu_temp")) values["cpu_temp"] = QJsonObject{{"min", 85}, {"max", 100}, {"step", 1}, {"default", 97}, {"value", ec.value("cpu_temp")}, {"writable", true}, {"cpu_holds", 90}};
+        for (const auto &[key, attr] : {std::pair{"pl1_tau", "ppt_pl1_tau"}, {"cpu_temp", "cpu_temp"}})
+            if (auto o = values.value(key).toObject(); !o.isEmpty()) { o["attr"] = attr; o["via_acpi"] = true; values[key] = o; }
         reply["acpi"] = true;
         reply["values"] = values;
     } else if (op == "check" || op == "apply") {
@@ -273,6 +275,24 @@ static void limits(FwattrTab &f) {
     CHECK(row(f, "cpu_temp").spin->toolTip().contains("90 °C"));
     // Not answered: no number, and nothing to write.
     CHECK(!row(f, "gpu_temp").spin->isEnabled() && !row(f, "gpu_nv_ac_offset").apply->isEnabled());
+    // Another model whose firmware lists PL1 tau and the CPU temperature: both rows come with the first read and are there
+    // before the next one, as a scene needs them. Not the 16IRX8's other limits.
+    fwattrTestMachine = QStringLiteral("83F2|N0CN30WW");
+    const auto shows = [&](const char *name) { return std::any_of(f.rows_.cbegin(), f.rows_.cend(), [&](const auto &r) { return r.info.name == QLatin1String(name); }); };
+    const auto discovered = [](const char *name) { const auto all = FwattrTab::discover(); return std::any_of(all.cbegin(), all.cend(), [&](const auto &a) { return a.name == QLatin1String(name) && a.viaWmi(); }); };
+    CHECK(!discovered("ppt_pl1_tau") && !discovered("cpu_temp"));
+    f.rebuild();
+    idle(f);
+    CHECK(hasTau() && !f.tauSlider_ && shows("cpu_temp") && !shows("ppt_cpu_cl") && !shows("gpu_temp") && !shows("gpu_nv_ac_offset"));
+    CHECK(discovered("ppt_pl1_tau") && discovered("cpu_temp"));
+    row(f, "ppt_pl1_tau").spin->setValue(48);
+    row(f, "ppt_pl1_tau").apply->click();
+    idle(f);
+    CHECK(json("ec.json").value("pl1_tau") == 48 && row(f, "ppt_pl1_tau").info.current == 48);
+    // A range from the kernel is used as soon as there is one.
+    attribute("cpu_temp", 95, 97, 85, 100, 1);
+    CHECK(!discovered("cpu_temp"));
+    CHECK(QDir(attribute("cpu_temp")).removeRecursively());
     fwattrTestMachine = machine;
     withTau = json("ec.json");
     withTau.remove("pl1_tau");
