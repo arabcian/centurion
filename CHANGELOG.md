@@ -22,6 +22,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   (1500000 on the E-cores of an i7-13700HX) for every higher limit. Restoring the limit from before the game was taken for a failed write, the game's
   record stayed open, and the next preset was reported as incomplete. Such a limit now counts as accepted, as it did on AMD. A limit first
   changed while turbo is off is recorded as "no limit" instead of as the base clock, which used to stay as a cap nobody had set.
+- **The Firmware page no longer jumps or flickers when its values are read again.** Every visit deleted all rows and drew new ones, showed "Not read yet"
+  in between and greyed the page out, so it lost its scroll position and the keyboard focus. Now the new values go into the rows that are there. Apply
+  pressed during a read waits for it. A message and the banner about the power profile no longer change the height of the rows either.
+- **The open Firmware page follows a scene or a changed power profile.** It read its values only when it was opened. Values not applied yet stay.
 
 ### Security
 - **Trying risky settings and keeping them needs the PIN.** A saved preset could be tried while Centurion was locked, and *Keep* made its risky values
