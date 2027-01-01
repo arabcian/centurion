@@ -565,14 +565,31 @@ static Report evidenceReport(const Sources &src) {
 
 // ── HC12 GPU recovery timeline ──────────────────────────────────────────────────────────────────────────
 
+/// The NVIDIA GPUs' addresses without domain and function ("01:00"), as the kernel's PCIe error lines name them.
+/// "01:00", a laptop's usual slot, when none is listed: a GPU that fell off the bus may be gone.
+static QStringList gpuSlots(const QString &root) {
+    QStringList out;
+    for (const QString &device : dirs(root, QStringLiteral("/sys/bus/pci/devices"))) {
+        const QString pci = QStringLiteral("/sys/bus/pci/devices/") + device;
+        if (rd(root, pci + QStringLiteral("/vendor"), 20) == QStringLiteral("0x10de")
+            && rd(root, pci + QStringLiteral("/class"), 20).startsWith(QStringLiteral("0x03")))
+            out << device.section(QLatin1Char(':'), 1).section(QLatin1Char('.'), 0, 0);
+    }
+    return out.isEmpty() ? QStringList{QStringLiteral("01:00")} : out;
+}
+
 static Report gpuRecovery(const Sources &src) {
     diag::Report r = make(QStringLiteral("HC12"), tr("GPU resets, GSP timeouts, Xid 79 / 119 / 154 and PCIe events in order, grouped into recovery episodes, "
                                                      "with how each episode ended."));
     static const QRegularExpression gpuKernel(QStringLiteral(R"(NVRM|nvidia|GPU reset|GSP|gsp|amdgpu.*reset|Xid)"));
+    const QStringList gpus = gpuSlots(src.root);
+    const auto ofGpu = [&gpus](const QString &text) {
+        return text.contains(QStringLiteral("nvidia")) || std::any_of(gpus.begin(), gpus.end(), [&text](const QString &slot) { return text.contains(slot); });
+    };
     QList<diagsrc::LogLine> lines;
     for (const diagsrc::LogLine &l : src.events)
         if (l.kind == QStringLiteral("xid") || l.kind == QStringLiteral("gsp") || l.kind == QStringLiteral("d3cold") || l.kind == QStringLiteral("amdgpu")
-            || (l.kind == QStringLiteral("aer") && (l.text.contains(QStringLiteral("01:00")) || l.text.contains(QStringLiteral("nvidia"))))) lines << l;
+            || (l.kind == QStringLiteral("aer") && ofGpu(l.text))) lines << l;
     // The kernel line an event was made from is not a second step (same boot, second and message).
     const auto same = [](const diagsrc::LogLine &l) { return l.boot.left(8) + l.time + l.text.simplified().left(40); };
     QSet<QString> have;

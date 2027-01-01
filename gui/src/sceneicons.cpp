@@ -256,6 +256,16 @@ QByteArray badgeSvg(int badges) {
     return out;
 }
 
+QImage raster(const QByteArray &svg, int px) {
+    QImage image(px, px, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    QSvgRenderer(svg).render(&p, QRectF(0, 0, px, px));
+    p.end();
+    return image;
+}
+
 QImage render(const QByteArray &picture, const QByteArray &face, const QByteArray &edge, bool round, int px, int badges) {
     static QHash<QByteArray, QImage> cache;
     QByteArray svg = QByteArrayLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
@@ -268,13 +278,7 @@ QImage render(const QByteArray &picture, const QByteArray &face, const QByteArra
     const QByteArray key = QByteArray::number(px) + svg;
     if (const auto it = cache.constFind(key); it != cache.cend()) return *it;
     if (cache.size() > 300) cache.clear();  // every own colour a scene tries is drawn with all the pictures
-    QImage image(px, px, QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::transparent);
-    QPainter p(&image);
-    p.setRenderHint(QPainter::Antialiasing);
-    QSvgRenderer(svg).render(&p, QRectF(0, 0, px, px));
-    p.end();
-    return *cache.insert(key, image);
+    return *cache.insert(key, raster(svg, px));
 }
 
 /// A tile of the new interface: the panel's dark ground lit in the picture's colour, with a hairline rim. The ground is
@@ -303,13 +307,7 @@ QImage lit(QByteArray picture, const QColor &color, bool round, int px, int badg
     const QByteArray key = QByteArray::number(px) + svg;
     if (const auto it = cache.constFind(key); it != cache.cend()) return *it;
     if (cache.size() > 300) cache.clear();  // a theme editor leaves old grounds behind
-    QImage image(px, px, QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::transparent);
-    QPainter p(&image);
-    p.setRenderHint(QPainter::Antialiasing);
-    QSvgRenderer(svg).render(&p, QRectF(0, 0, px, px));
-    p.end();
-    return *cache.insert(key, image);
+    return *cache.insert(key, raster(svg, px));
 }
 
 const Mode *modeOf(const QString &profile) {
@@ -382,13 +380,7 @@ QImage inked(QByteArray picture, int px, const QColor &ink, const QColor &detail
     const QByteArray key = QByteArray::number(px) + picture;
     if (const auto it = cache.constFind(key); it != cache.cend()) return *it;
     if (cache.size() > 200) cache.clear();
-    QImage image(px, px, QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::transparent);
-    QPainter p(&image);
-    p.setRenderHint(QPainter::Antialiasing);
-    QSvgRenderer("<svg xmlns='http://www.w3.org/2000/svg' viewBox='6 4 52 52'>" + picture + "</svg>").render(&p, QRectF(0, 0, px, px));
-    p.end();
-    return *cache.insert(key, image);
+    return *cache.insert(key, raster("<svg xmlns='http://www.w3.org/2000/svg' viewBox='6 4 52 52'>" + picture + "</svg>", px));
 }
 }  // namespace
 

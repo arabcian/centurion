@@ -17,8 +17,9 @@ bool portItem(const QString &item, int &lo, int &hi) {
     hi = p.last().trimmed().toInt(&ok2);
     return ok1 && ok2 && lo >= 1 && hi <= 65535 && lo <= hi;
 }
+}  // namespace
 
-bool validNetItem(const QString &e) {
+bool validNetEntry(const QString &e) {
     QHostAddress a;
     if (a.setAddress(e)) return true;
     if (e.contains(QLatin1Char('/'))) {
@@ -30,7 +31,6 @@ bool validNetItem(const QString &e) {
     QHostAddress lo, hi;
     return lo.setAddress(e.left(dash).trimmed()) && hi.setAddress(e.mid(dash + 1).trimmed()) && lo.protocol() == hi.protocol();
 }
-}  // namespace
 
 QList<int> expandPorts(const QString &text, int max) {
     QList<int> out;
@@ -63,7 +63,7 @@ bool validRemote(const QString &text) {
     const QString t = text.trimmed();
     if (t.isEmpty() || t == QLatin1String("lan")) return true;
     for (const QString &item : t.split(QLatin1Char(','), Qt::SkipEmptyParts))
-        if (!validNetItem(item.trimmed())) return false;
+        if (!validNetEntry(item.trimmed())) return false;
     return true;
 }
 

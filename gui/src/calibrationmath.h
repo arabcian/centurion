@@ -22,10 +22,13 @@ inline bool ramMatches(std::uint64_t saved, std::uint64_t current) {
     const auto diff = saved > current ? saved-current : current-saved;
     return diff <= std::max<std::uint64_t>(saved,1)/50;
 }
+// The objectives of Autotune in the order of its weights.
+inline constexpr const char *WEIGHT_KEYS[] = {"latency", "throughput", "power", "footprint", "stability", "storage", "load", "heat", "budget"};
+inline constexpr int N_WEIGHTS = int(sizeof(WEIGHT_KEYS) / sizeof(WEIGHT_KEYS[0]));
 inline double low(std::size_t index) { return index == 4 ? 0.5 : 0.; }
 inline double high(std::size_t index) { return index >= 6 ? 1. : 3.; }
 inline bool validWeight(std::size_t index, double v) {
-    return index < 9 && std::isfinite(v) && v >= low(index) && v <= high(index);
+    return index < N_WEIGHTS && std::isfinite(v) && v >= low(index) && v <= high(index);
 }
 // The editor omits a value equal to the default; the helper then adapts that weight.
 inline std::optional<double> effectiveWeight(std::size_t index, double edit, double base, double adapted) {

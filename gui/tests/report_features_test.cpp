@@ -1,4 +1,4 @@
-// Product-report features (docs/REPORT_FEATURES_2026-11-25.md): the Qt-side presentation logic.
+// Product-report features (REPORT_FEATURES_2026-11-25.md in docs/archive.tar.xz): the Qt-side presentation logic.
 // Plain asserts, like autotunereport_test.cpp.
 #include "../src/abcoverage.h"
 #include "../src/autotunereport.h"

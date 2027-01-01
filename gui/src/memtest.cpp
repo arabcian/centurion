@@ -1,4 +1,5 @@
 #include "memtest.h"
+#include "diagsources.h"
 
 #include <QDir>
 #include <QFile>
@@ -7,6 +8,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <algorithm>
+#include <optional>
 
 namespace memtest {
 
@@ -82,26 +84,61 @@ QString verdictName(Verdict v) {
 }
 
 QString stateFile() {
-    QString dir = qEnvironmentVariable("XDG_STATE_HOME");
-    if (dir.isEmpty()) dir = QDir::homePath() + QStringLiteral("/.local/state");
-    return dir + QStringLiteral("/centurion/memtest.json");
+    return diagsrc::stateDir() + QStringLiteral("/memtest.json");
 }
 
-QJsonArray load() {
+static constexpr qsizetype MAX_HISTORY_BYTES = 1024 * 1024;
+
+/// No file is an empty history; one that cannot be read, is too large or is not a JSON array is nullopt.
+static std::optional<QJsonArray> readHistory() {
     QFile f(stateFile());
-    if (!f.open(QIODevice::ReadOnly) || f.size() > 1024 * 1024) return {};
-    return QJsonDocument::fromJson(f.readAll()).array();
+    if (!f.exists()) return QJsonArray{};
+    if (!f.open(QIODevice::ReadOnly) || f.size() > MAX_HISTORY_BYTES) return std::nullopt;
+    const QByteArray bytes = f.readAll();
+    if (f.error() != QFileDevice::NoError) return std::nullopt;
+    const auto doc = QJsonDocument::fromJson(bytes);
+    if (!doc.isArray()) return std::nullopt;
+    return doc.array();
 }
 
-bool append(const QJsonObject &result) {
-    QJsonArray all = load();
-    all.append(result);
-    while (all.size() > KEEP) all.removeFirst();
+QJsonArray load() { return readHistory().value_or(QJsonArray{}); }
+
+static bool save(const QJsonArray &all) {
     QDir().mkpath(QFileInfo(stateFile()).absolutePath());
     QSaveFile f(stateFile());
     if (!f.open(QIODevice::WriteOnly)) return false;
     f.write(QJsonDocument(all).toJson(QJsonDocument::Compact));
     return f.commit();
+}
+
+bool store(const QJsonObject &result) {
+    const auto previous = readHistory();
+    if (!previous) return false;  // never replace an unreadable history
+    QJsonArray all = *previous;
+    const QJsonObject last = all.isEmpty() ? QJsonObject() : all.last().toObject();
+    if (last.value(QStringLiteral("verdict")).toString() == QLatin1String("running")
+        && last.value(QStringLiteral("id")) == result.value(QStringLiteral("id")))
+        all.removeLast();
+    all.append(result);
+    while (all.size() > KEEP) all.removeFirst();
+    while (all.size() > 1 && QJsonDocument(all).toJson(QJsonDocument::Compact).size() > MAX_HISTORY_BYTES) all.removeFirst();
+    return save(all);
+}
+
+QJsonArray settle(const QString &bootId) {
+    QJsonArray all = load(), crashed;
+    bool changed = false;
+    for (qsizetype i = 0; i < all.size(); ++i) {
+        QJsonObject o = all.at(i).toObject();
+        if (o.value(QStringLiteral("verdict")).toString() != QLatin1String("running")) continue;
+        const bool other = o.value(QStringLiteral("boot")).toString() != bootId;
+        o[QStringLiteral("verdict")] = other ? QStringLiteral("crashed") : QStringLiteral("incomplete");
+        if (other) crashed.append(o);
+        all[i] = o;
+        changed = true;
+    }
+    if (changed) save(all);
+    return crashed;
 }
 
 } // namespace memtest

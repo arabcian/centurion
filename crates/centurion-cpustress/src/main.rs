@@ -299,6 +299,26 @@ fn end(status: &str, t: f64, chunks: u64, errors: u64, failed: &[usize], msg: &s
     match status { "pass" => 0, "fail" => 1, "init_failed" => 3, _ => 4 }
 }
 
+/// Ends a run: a wrong result counts before a stop, a stop before a test that could not finish.
+fn finish(sh: &Shared, p: Printer, t0: Instant, incomplete: Option<String>) -> i32 {
+    let (errors, chunks, t) = (sh.errors.load(Ordering::Relaxed), sh.chunks.load(Ordering::Relaxed), secs(t0));
+    let mut failed = p.failed;
+    failed.sort_unstable();
+    if errors > 0 { end("fail", t, chunks, errors, &failed, "wrong results") }
+    else if STOP.load(Ordering::SeqCst) { end("stopped", t, chunks, 0, &[], "stopped") }
+    else if let Some(issue) = incomplete { end("init_failed", t, chunks, 0, &[], &issue) }
+    else { end("pass", t, chunks, 0, &[], "") }
+}
+
+/// The cores of a per-core test, by their first CPU: the ones asked for, or all.
+fn tested_cores(asked: Option<&[usize]>, firsts: &[usize]) -> Result<Vec<usize>, String> {
+    let Some(l) = asked else { return Ok(firsts.to_vec()) };
+    match l.iter().find(|c| !firsts.contains(c)) {
+        Some(bad) => Err(format!("CPU {bad} is not the first online CPU of a core")),
+        None => Ok(l.to_vec()),
+    }
+}
+
 fn run(a: &Args) -> i32 {
     if a.co { return co::run(a); }
     if a.hop { return hop::run(a); }
@@ -308,14 +328,9 @@ fn run(a: &Args) -> i32 {
     let online: Vec<usize> = cores.iter().flat_map(|c| c.cpus.iter().copied()).collect();
     let firsts: Vec<usize> = cores.iter().map(|c| c.cpus[0]).collect();
     let tested: Vec<usize> = if a.per_core {
-        match &a.cpus {
-            Some(l) => {
-                if let Some(bad) = l.iter().find(|c| !firsts.contains(c)) {
-                    return end("init_failed", 0.0, 0, 0, &[], &format!("CPU {bad} is not the first online CPU of a core"));
-                }
-                l.clone()
-            }
-            None => firsts.clone(),
+        match tested_cores(a.cpus.as_deref(), &firsts) {
+            Ok(l) => l,
+            Err(e) => return end("init_failed", 0.0, 0, 0, &[], &e),
         }
     } else if let Some(requested)=&a.cpus {
         if *requested!=firsts {return end("init_failed",0.0,0,0,&[],"physical topology changed")}
@@ -402,15 +417,7 @@ fn run(a: &Args) -> i32 {
         }
         p.drain(&sh);
     }
-    let errors = sh.errors.load(Ordering::Relaxed);
-    let chunks = sh.chunks.load(Ordering::Relaxed);
-    let t = secs(t0);
-    let mut failed = p.failed;
-    failed.sort_unstable();
-    if errors > 0 { end("fail", t, chunks, errors, &failed, "wrong results") }
-    else if STOP.load(Ordering::SeqCst) { end("stopped", t, chunks, 0, &[], "stopped") }
-    else if let Some(issue) = incomplete { end("init_failed", t, chunks, 0, &[], &issue) }
-    else { end("pass", t, chunks, 0, &[], "") }
+    finish(&sh, p, t0, incomplete)
 }
 
 fn info() -> i32 {

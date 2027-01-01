@@ -8,6 +8,7 @@
 #include "reactivelighting.h"
 #include "scenechecks.h"
 #include "sceneicons.h"
+#include "sceneparts.h"
 #include "scenepolicy.h"
 #include "theme.h"
 #include "tray.h"
@@ -34,6 +35,9 @@
 #include <QTreeWidget>
 #include <algorithm>
 
+using sceneparts::QuietBox;
+using sceneparts::signKey;
+
 namespace {
 
 constexpr int LABEL_W = 150;  // the column of the labels, on every tab
@@ -44,14 +48,9 @@ const QStringList KEYS[] = {{"icon", "color", "exactColor", "osd", "seconds"},
                             {"before", "after", "failure", "exit", "restore", "recover"},
                             {"adaptive", "cpuLimit", "gpuLimit", "workload"}};
 
-class QuietBox final : public pageparts::Choice {
-protected:
-    void wheelEvent(QWheelEvent *e) override { e->ignore(); }  // the page scrolls; an option does not change by it
-};
-
 class QuietSpin final : public QSpinBox {
 protected:
-    void wheelEvent(QWheelEvent *e) override { e->ignore(); }
+    void wheelEvent(QWheelEvent *e) override { e->ignore(); }  // the page scrolls; an option does not change by it
 };
 
 /// The dot before a tab's name. Always there, so the names keep their places.
@@ -84,16 +83,6 @@ QToolButton *pictureKey(const QString &name) {
     return b;
 }
 
-QToolButton *signKey(const char *sign, const QString &name) {
-    auto *b = new QToolButton;
-    b->setText(QString::fromUtf8(sign));
-    b->setToolTip(name);
-    b->setAccessibleName(name);
-    b->setAutoRaise(true);
-    b->setFixedSize(24, theme::CONTROL_H);
-    return b;
-}
-
 QLabel *quiet(const QString &text = {}) {
     auto *l = new QLabel(text);
     l->setProperty("role", "sensorDetail");
@@ -115,11 +104,6 @@ QString hertz(double hz) {
     while (s.endsWith(QLatin1Char('0'))) s.chop(1);
     if (s.endsWith(QLatin1Char('.'))) s.chop(1);
     return s;
-}
-
-const QRegularExpression &modeFormat() {
-    static const QRegularExpression format(QStringLiteral("^([0-9]{3,5})x([0-9]{3,5})@([0-9]{2,3}(?:[.][0-9]{1,4})?)$"));
-    return format;
 }
 
 /// `from` takes values from `target`, directly or through others.
@@ -520,15 +504,15 @@ void SceneOptionsDialog::buildDevices() {
         for (const auto &v : modes) {
             const auto o = v.toObject();
             const Mode m{o.value("width").toInt(), o.value("height").toInt(), o.value("refresh").toDouble(), o.value("current").toBool()};
-            if (modeFormat().match(QStringLiteral("%1x%2@%3").arg(m.w).arg(m.h).arg(hertz(m.hz))).hasMatch()) offered << m;
+            if (!scenepolicy::displayMode(QStringLiteral("%1x%2@%3").arg(m.w).arg(m.h).arg(hertz(m.hz))).isEmpty()) offered << m;
         }
         std::sort(offered.begin(), offered.end(), [](const Mode &a, const Mode &b) { return std::tuple(-a.w, -a.h, -a.hz) < std::tuple(-b.w, -b.h, -b.hz); });
-        const auto wanted = modeFormat().match(stored);
+        const auto wanted = scenepolicy::displayMode(stored);
         QList<std::pair<QString, QString>> values;
         for (const auto &m : std::as_const(offered)) {
             QString value = QStringLiteral("%1x%2@%3").arg(m.w).arg(m.h).arg(hertz(m.hz));
             // As close as `centurion-display set-mode` takes it: the same mode, so its stored form stays.
-            if (wanted.hasMatch() && wanted.captured(1).toInt() == m.w && wanted.captured(2).toInt() == m.h && std::abs(wanted.captured(3).toDouble() - m.hz) < 0.015) value = stored;
+            if (!wanted.isEmpty() && wanted.at(0).toInt() == m.w && wanted.at(1).toInt() == m.h && std::abs(wanted.at(2).toDouble() - m.hz) < 0.015) value = stored;
             if (std::any_of(values.cbegin(), values.cend(), [&](const auto &v) { return v.first == value; })) continue;
             const auto text = QStringLiteral("%1 × %2 · %3 Hz").arg(m.w).arg(m.h).arg(QString::number(m.hz, 'f', m.hz == std::floor(m.hz) ? 0 : 2));
             values.append({value, m.now ? tr("%1 (now)").arg(text) : text});
@@ -752,7 +736,7 @@ void SceneOptionsDialog::check() {
     wrong[Layers] = !resolved;
 
     const auto mode = draft_.studio.value("mode").toString();
-    if (!mode.isEmpty() && !modeFormat().match(mode).hasMatch()) {
+    if (!mode.isEmpty() && scenepolicy::displayMode(mode).isEmpty()) {
         wrong[Devices] = true;
         say(modeNote_, tr("Use WIDTHxHEIGHT@HZ, for example 1920x1080@60."), true);
     } else if (!mode.isEmpty() && draft_.refresh > 0)

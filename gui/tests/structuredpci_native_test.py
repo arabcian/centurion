@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-from pathlib import Path
-import subprocess, tempfile, os
-root=Path(__file__).resolve().parents[1]
+from native_runner import SANITIZE, run
+
 code=r'''
 #include "structuredpci.h"
 #include <cassert>
@@ -20,9 +19,4 @@ int main(){
  std::mt19937 rng(234);for(int i=0;i<12000;++i){std::string s(rng()%160,' ');for(char&c:s)c=char(rng()%256);(void)parse({a,s});}
  std::puts("PASS: PCI capture, duplicate, missing driver, errors, bounds, 12000 random rows");
 }'''
-with tempfile.TemporaryDirectory() as tmp:
-    src=Path(tmp)/'test.cpp';src.write_text(code)
-    for flags in [[],['-O2'],['-O0','-fsanitize=address,undefined','-fno-omit-frame-pointer','-no-pie']]:
-        exe=Path(tmp)/'test'
-        subprocess.run([os.environ.get('CXX','g++'),'-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(src),'-o',str(exe)],check=True)
-        subprocess.run([str(exe)],check=True)
+run(code, [[], ['-O2'], ['-O0', *SANITIZE]])

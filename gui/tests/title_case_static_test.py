@@ -6,11 +6,13 @@ This is not a substitute for Qt compilation or a GUI screenshot review.
 """
 from pathlib import Path
 import re
-from lxml import etree
+import xml.etree.ElementTree as etree
+
+from sourcebody import whole
 
 root = Path(__file__).resolve().parents[1]
 src = root / 'src'
-h = (src / 'healthtab.cpp').read_text()
+h = whole(src / 'healthtab.cpp')
 tc = (src / 'toolcatalog.cpp').read_text()
 st = (src / 'systools.cpp').read_text()
 mw = (src / 'mainwindow.cpp').read_text()
@@ -41,10 +43,10 @@ legacy = {
 assert all(f'QT_TRANSLATE_NOOP("toolcatalog", "{name}")' in tc for name in areas)
 assert all(f'tr("{name}")' in h for name in nav)
 assert all(f'QT_TRANSLATE_NOOP("systools", "{name}")' in st for name in legacy)
-assert 'actionBar(stableToolKey(s.title)' in st
-assert 'setProperty("toolKey", stableToolKey(s.title))' in st
+assert 'actionBar(QString::fromLatin1(s.key)' in st
+assert 'setProperty("toolKey", QString::fromLatin1(s.key))' in st
 for name, key in legacy.items():
-    assert f'if (display == QLatin1String("{name}")) return QStringLiteral("{key}");' in st
+    assert f'{{QT_TRANSLATE_NOOP("systools", "{name}"), "{key}",' in st
     assert re.search(r'\{"' + re.escape(key) + r'",\s*\{A::', tc)
 assert 'config->setProperty("toolKey", QStringLiteral("Configuration files"))' in st
 for name in ("Network", "Storage", "Kernel"):

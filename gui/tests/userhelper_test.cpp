@@ -35,6 +35,12 @@ int main(int argc, char **argv) {
         if (!std::strcmp(argv[1], "failure")) { std::puts("{\"ok\":false,\"error\":\"fixture\"}"); return 2; }
         std::puts("{\"ok\":true}"); return std::strcmp(argv[1], "success") ? 1 : 0;
     }
+    using userhelper::lastJsonLine;
+    if (!lastJsonLine("").isEmpty() || !lastJsonLine("[1]").isEmpty() || !lastJsonLine("{\"a\":1}\nnoise\n").isEmpty()
+        || lastJsonLine("warning\n{\"a\":1}\n{\"a\":2}\n \n").value("a").toInt() != 2) {
+        std::fputs("lastJsonLine reads the wrong line\n", stderr);
+        return 1;
+    }
     for (const auto &mode : {"success", "nonzero", "failure", "crash", "overflow", "malformed", "timeout"}) {
         const bool ok = exercise(QString::fromLatin1(mode), !std::strcmp(mode, "success"), !std::strcmp(mode, "timeout") ? 50 : 2000);
         if (!ok) { std::fprintf(stderr, "userhelper fixture failed: %s\n", mode); return 1; }

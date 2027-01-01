@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 """Exercise canonical byte and time parsers, without Qt or hardware."""
-from pathlib import Path
-import subprocess
-import tempfile
+from native_runner import run
 
-root = Path(__file__).resolve().parents[1]
 code = r'''
 #include "integerunits.h"
 #include <cassert>
@@ -69,9 +66,4 @@ int main() {
     std::cout << "PASS: exact signed int64 byte conversion, overflow and 200000 round-trip checks\n";
 }
 '''
-with tempfile.TemporaryDirectory() as tmp:
-    src = Path(tmp)/'test.cpp'; src.write_text(code)
-    for flags in [[], ['-O2'], ['-fsanitize=address,undefined', '-fno-sanitize-recover=undefined', '-fno-omit-frame-pointer', '-no-pie']]:
-        binary = Path(tmp)/'test'
-        subprocess.run(['g++', '-std=c++20', '-Wall', '-Wextra', '-Werror', *flags, '-I', str(root/'src'), str(src), '-o', str(binary)], check=True)
-        subprocess.run([str(binary)], check=True)
+run(code)

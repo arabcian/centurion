@@ -4,7 +4,7 @@
 //! Built twice from this file (Cargo.toml), role fixed by CARGO_BIN_NAME, because polkit pins one action per
 //! binary path:
 //!   sysadmin-helper         runtime actions (TRIM, drop caches, SMART test, rfkill, runtime PM, sysfs knobs) and
-//!                           the backup list: com.centurion.sysadmin, the password then polkit's keep window
+//!                           the backup list: com.centurion.sysadmin, the password every time
 //!   sysadmin-config-helper  sysadmin::CONFIG_OPS: configuration files, module load/unload, NVIDIA driver options.
 //!                           These can run a command as root (modprobe install, udev RUN, fstab), so
 //!                           com.centurion.sysadmin.config asks for the password every time (no keep window).

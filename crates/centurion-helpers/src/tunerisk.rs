@@ -38,7 +38,6 @@ const RISKY: &[(Risk, Why, &[&str])] = &[
     (Risk::Critical, Why::Data, &["blk.write_cache", "blk.io_timeout_ms"]),
     (Risk::Critical, Why::Device, &[
         "disk.scsi_eh_timeout_s", "pci.aspm_links", "pci.aspm_nvme1", "pci.aspm_nvme2",
-        "pci.link_cap1", "pci.link_cap2", "pci.link_cap3", "pci.link_cap4",
     ]),
     (Risk::High, Why::Freeze, &[
         "clock.source", "sched.ext", "sched.ext_mode", "sched.feat_wakeup_preemption", "sched.feat_rt_runtime_share",
@@ -570,7 +569,6 @@ mod tests {
 
     const CRITICAL: &[&str] = &[
         "blk.write_cache", "blk.io_timeout_ms", "disk.scsi_eh_timeout_s", "pci.aspm_links", "pci.aspm_nvme1", "pci.aspm_nvme2",
-        "pci.link_cap1", "pci.link_cap2", "pci.link_cap3", "pci.link_cap4",
     ];
     const HIGH: &[&str] = &[
         "clock.source", "sched.ext", "sched.ext_mode", "sched.feat_wakeup_preemption", "sched.feat_rt_runtime_share",
@@ -588,8 +586,8 @@ mod tests {
         "kernel.sched_rt_runtime_us", "vm.numa_stat", "vm.overcommit_memory", "vm.lowmem_reserve_ratio_dma32", "vm.nr_hugepages",
         "vm.nr_hugepages_1g", "irq.nvidia", "kernel.soft_watchdog", "kernel.sched_rt_period_us", "sched.feat_rt_runtime_share",
         "blk.io_timeout_ms", "blk.write_cache", "disk.scsi_eh_timeout_s", "fs.btrfs_reclaim_pct", "net.busy_poll", "net.busy_read",
-        "net.bridge_nf_iptables", "pci.aspm_links", "pci.aspm_nvme1", "pci.aspm_nvme2", "pci.aspm_network", "pci.link_cap1",
-        "pci.link_cap2", "pci.link_cap3", "pci.link_cap4", "pm.ec_no_wakeup", "rf.wlan", "gpu.i915_heartbeat_ms", "cpu.smt",
+        "net.bridge_nf_iptables", "pci.aspm_links", "pci.aspm_nvme1", "pci.aspm_nvme2", "pci.aspm_network",
+        "pm.ec_no_wakeup", "rf.wlan", "gpu.i915_heartbeat_ms", "cpu.smt",
         "cpu.ccd_park",
     ];
 

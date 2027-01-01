@@ -251,14 +251,9 @@ pub fn run(a: &Args) -> i32 {
     let cores = topo::cores();
     let firsts: Vec<usize> = cores.iter().map(|c| c.cpus[0]).collect();
     let tested: Vec<usize> = if a.per_core {
-        match &a.cpus {
-            Some(l) => {
-                if let Some(bad) = l.iter().find(|c| !firsts.contains(c)) {
-                    return end("init_failed", 0.0, 0, 0, &[], &format!("CPU {bad} is not the first online CPU of a core"));
-                }
-                l.clone()
-            }
-            None => firsts.clone(),
+        match tested_cores(a.cpus.as_deref(), &firsts) {
+            Ok(l) => l,
+            Err(e) => return end("init_failed", 0.0, 0, 0, &[], &e),
         }
     } else { let mut o: Vec<usize> = cores.iter().flat_map(|c| c.cpus.iter().copied()).collect(); o.sort_unstable(); o };
     if tested.is_empty() { return end("init_failed", 0.0, 0, 0, &[], "no online CPU"); }
@@ -305,13 +300,7 @@ pub fn run(a: &Args) -> i32 {
             }
         }
     }
-    let (errors, chunks, t) = (sh.errors.load(Ordering::Relaxed), sh.chunks.load(Ordering::Relaxed), secs(t0));
-    let mut failed = p.failed;
-    failed.sort_unstable();
-    if errors > 0 { end("fail", t, chunks, errors, &failed, "wrong results") }
-    else if STOP.load(Ordering::SeqCst) { end("stopped", t, chunks, 0, &[], "stopped") }
-    else if let Some(issue) = incomplete { end("init_failed", t, chunks, 0, &[], &issue) }
-    else { end("pass", t, chunks, 0, &[], "") }
+    finish(&sh, p, t0, incomplete)
 }
 
 #[cfg(test)]

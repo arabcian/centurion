@@ -44,12 +44,17 @@ void run(int ms) {
         QThread::msleep(1);
     }
 }
-/// Layout requests of the whole program in a quarter of a second, once it has had time to settle.
+/// Layout requests of the whole program in a quarter of a second, once it has come to rest. A busy computer needs longer
+/// to settle than a fixed wait allows; an arrangement that keeps asking for the next one is never quiet.
 int unrest() {
     run(150);
     Counter counter;
     qApp->installEventFilter(&counter);
-    run(250);
+    for (int tries = 0; tries < 12; ++tries) {
+        counter.requests = 0;
+        run(250);
+        if (!counter.requests) break;
+    }
     qApp->removeEventFilter(&counter);
     return counter.requests;
 }

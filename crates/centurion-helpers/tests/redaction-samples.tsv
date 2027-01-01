@@ -1,0 +1,11 @@
+hide	alice	Mounted /dev/sda1 at /run/media/alice/USB on behalf of uid 1000
+hide	alice	udisks: /media/alice/My Disk
+hide	alice	ExecStart=/home/alice/bin/tool
+hide	0f3c2a11-7b1e-4c55-9d0a-1234567890ab	EXT4-fs (dm-0): mounted filesystem 0f3c2a11-7b1e-4c55-9d0a-1234567890ab r/w
+hide	my-legion	systemd[1]: Hostname set to <my-legion>.
+hide	my-legion	systemd[1]: Hostname set to my-legion
+keep	887B54E3-DDDC-4B2C-8B88-68A26A8835D0	wmi_bus wmi_bus-PNP0C14:00: [Firmware Bug]: WMI block 887B54E3-DDDC-4B2C-8B88-68A26A8835D0 failed
+keep	87654321-4321-4321-4321-210987654321	GUID 87654321-4321-4321-4321-210987654321
+keep	/drivers/media/usb/uvc	module drivers/media: kernel/drivers/media/usb/uvc/uvcvideo.ko
+keep	0000:01:00.0	NVRM: Xid (PCI:0000:01:00.0): 154
+hide	1f3c2a11-7b1e-4c55-9d0a-1234567890ab	/dev/disk/by-uuid/1f3c2a11-7b1e-4c55-9d0a-1234567890ab

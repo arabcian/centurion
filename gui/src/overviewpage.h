@@ -17,6 +17,7 @@ class QTreeView;
 class QTreeWidget;
 class QComboBox;
 class QGridLayout;
+class QHBoxLayout;
 class QLabel;
 class QTimer;
 class QPushButton;
@@ -61,6 +62,12 @@ protected:
 private:
     QPointer<QWidget> navigation_;
     onscreen::PollPause *pause_ = nullptr;
+    QFrame *buildVerdict(QVBoxLayout *&more);
+    void buildTriageButton();
+    void watchTemperature();
+    QFrame *buildAdvice();
+    QHBoxLayout *buildAreaHeading();
+    void buildDetailsFoot(QVBoxLayout *more);
     void startRefresh();
     void finishRefresh();
     void requestCards(quint64 generation, const QJsonObject &req, const QString &coverage);
@@ -69,6 +76,7 @@ private:
     void markReviewed(QJsonObject card);
     /// The finding was marked reviewed on its card, and can be opened again there.
     static bool canReopen(const QJsonObject &card);
+    QPushButton *reviewButton(const QJsonObject &card);
     QPushButton *reopenButton(const QString &id);
     void undoReview(const QString &id);
     void rebuildCards(const QJsonArray &cards);
@@ -77,15 +85,12 @@ private:
     void scheduleCardLayout();
     void showRecommendation(const QJsonArray &cards);
     void buildStudio(QVBoxLayout *root);          // Experimental: emblem, mirrored cards, what was checked
+    QFrame *classicCard(const QJsonObject &card);
     QFrame *studioCard(const QJsonObject &card);  // Experimental: one area
     void placeStudio();
     void syncSeal();
-    static QString cardTitle(const QString &id);
-    static QString cardBody(const QJsonObject &card);
-    static QString cardFigure(const QJsonObject &card);
-    static QList<std::pair<QString, QString>> cardFacts(const QJsonObject &card);
     static QString levelWord(int level);
-    static QString targetFor(const QString &id);
+    static QString stateWord(const QJsonObject &card);  // the level, or that it was reviewed
 
     QGridLayout *grid_;
     QComboBox *areaFilter_;

@@ -1,7 +1,7 @@
 <html>
 <body>
-<h2>Centurion 0.9.1'de neler yeni</h2>
-<p>Yeni sayfa düzeni ve özellikler, mütevazı donanım için sade çizimle.</p>
+<h2>Centurion 0.9.2 (beta) sürümündeki yenilikler</h2>
+<p>Önce 0.9.1'den bu yana yapılan geliştirmeler, ardından 0.9.1: sade çizimle sunulan yeni sayfa düzeni.</p>
 
 <h3 class="important">Önemli: ön ayarlarınızı ve sahnelerinizi onaylayın</h3>
 <p><b>Neden önemli?</b> Centurion işlemcinize, ekran kartınıza, donanım yazılımına ve çekirdeğe yönetici olarak yazar. Ön ayarlarınız
@@ -26,6 +26,8 @@ onay kutusu işaretliyken koruyun.</li>
 
 <h3 class="important">Önemli: bunları da bir kez yapın</h3>
 <ul>
+<li><b>Kullandığınız her NVIDIA profilini, pencerenin kilidi açıkken bir kez uygulayın.</b> Bu, özellikle sahnelerdeki profiller ve oyun kipinin
+kullandığı "GAMING" profili için gereklidir. Kilitli pencere yalnızca onaylanmış profilleri uygular; eski profiller bu onayı bekler.</li>
 <li><b>Dört haneli PIN'i yenileyin.</b> Yeni PIN'ler 6–12 haneli ya da 12–64 karakterlik bir parola. Eskisi çalışmayı sürdürür, ama
 bilgisayarınızdaki bir program ile donanım sınırlarınız arasında duran tek şey odur. Yukarıdaki <b>PIN'i değiştir…</b>'e basın.</li>
 <li><b>Riskli ayarlar artık sizin onayınızı istiyor.</b> Sahneler, oyunlar ve açılış, riskli bir değeri yalnızca bu bilgisayarda bir kez
@@ -40,7 +42,90 @@ sürdür</b>'e basın.</li>
 geçer. Silin ya da kurulu dosyayla karşılaştırın. Böyle bir kopya yapmadıysanız bir şey gerekmez.</li>
 </ul>
 
-<h3>Optimizasyon: yeni sayfa</h3>
+<h3>0.9.2: güvenlik ve kilit</h3>
+<ul>
+<li><b>Kilitli pencere yalnızca sıfırlama yapar ve onayladığınız ayarları uygular.</b> Bu kural artık sayfadaki, tepsideki, sahnelerdeki ve oyun
+kipindeki NVIDIA profillerini de kapsar.</li>
+<li><b>İçe aktarılan sahneler</b>, oyun başlatıldığında ayar değiştiriyorsa önce onay ister. Siz etkinleştirmedikçe bu sahneler kapalı kalır.</li>
+<li><b>Geri alma daha güvenilir:</b> geri alınamayan bir GPU denemesinde kart fabrika ayarlarına döndürülür. Optimizasyon, denenen ayarın eski değerini
+geri yazılana kadar saklar.</li>
+<li><b>Güç sınırları:</b> Optimizasyon sayfasındaki PL1 ve PL2, donanım yazılımının izin verdiği üst sınırı aşamaz. Donanım yazılımı bir aralık
+bildirmiyorsa işlemcinin anma gücü esas alınır.</li>
+</ul>
+
+<h3>0.9.2: Optimizasyon</h3>
+<ul>
+<li><b>Uygula düğmesinin yanındaki oklar</b>, geldiğiniz görünüme, gruba veya ön ayara döner ve yeniden ileri gider (<b>Alt+Sol</b>, <b>Alt+Sağ</b>).
+Bekleyen değişiklikler korunur.</li>
+<li><b>PCIe bağlantı hızı</b> artık yalnızca Sağlık → Misc → PCIe bölümünden ayarlanır ve otomatik geri alma içerir. Bu ayarı içeren eski ön ayarlar
+çalışmaya devam eder; yalnızca bu ayar atlanır.</li>
+<li>Yeni ayarlar: <b>Kilitlenme gözcüsünün işlemcileri</b> ve <b>TCP başlığında AccECN sayaçları</b>. Hiçbir hazır ön ayar bunları değiştirmez.</li>
+</ul>
+
+<h3>0.9.2: dizüstü modelleri ve donanım yazılımı</h3>
+<ul>
+<li><b>Legion Pro 5 16IRX8 (82WK):</b> KWCN47WW BIOS sürümü, KWCN54WW ile aynı düzeyde desteklenir. Özel profilde PL1, PL2, fan eğrisi ve dört ek sınır
+ayarlanabilir. Bu özellikler ilgili dizüstünde henüz denenmemiştir.</li>
+<li><b>Fan eğrisi, fan devirleri, ışıklar ve donanım yazılımı anahtarları</b>, WMI aygıtlarını numaralandıran çekirdeklerde yeniden algılanır (örneğin
+Gentoo'nun 6.18 dağıtım çekirdeği).</li>
+<li><b>Aşırı profili doğru adıyla gösterilir.</b> Eski çekirdeklerin <code>performance</code> olarak adlandırdığı profil, gerçek işlevine göre
+adlandırılır.</li>
+<li><b>Intel:</b> donanım yazılımının kapattığı turbo algılanır; PL4, Raptor Lake HX işlemcilerde de bulunur.</li>
+</ul>
+
+<h3>0.9.2: yedekleme, gizlilik ve Sağlık</h3>
+<ul>
+<li><b>Sistem yedeği</b>, doğrulaması başarısız olan kalıbı işaretler, şifrelenmemiş kalıp için uyarır ve elektrik kesintisinden kalan yarım kalıbı
+temizler.</li>
+<li><b>Geri yükleme</b>, geri getirilemeyen dosyaları listeler ve yarıda kalan bir işlemde hedefi işaretler.</li>
+<li><b>Kayıtlı verilerinizi silebilirsiniz:</b> oyun geçmişi, trafik toplamları ve arka plan kaydı için ayrı silme seçenekleri vardır.
+<code>sudo centurion-purge</code> ise her veri grubunu ayrı ayrı sorar.</li>
+<li>Donanım ve tanılama raporlarından daha fazla adres, seri numarası ve ad çıkarılır.</li>
+</ul>
+
+<h3>0.9.2: aydınlatma</h3>
+<ul>
+<li>Ses efektleri, her vuruştan hemen önce kısa süreliğine donmaz.</li>
+</ul>
+
+<h3>0.9.2: daha verimli kalibrasyon</h3>
+<ul>
+<li>Ekran parlaklığındaki değişiklik veya dolan güç bütçesi nedeniyle ağırlığı düşürülen <b>eski ölçümler yeniden tam olarak değerlendirilir</b>.
+Otomatik ayar öncekinden farklı değerler önerebilir; ilk çalıştırma daha uzun sürer.</li>
+<li><b>Yarıda kalan kalibrasyon sürdürülebilir:</b> kalibrasyon penceresinde <b>Sürdür</b> düğmesi bulunur. Bir çökme en fazla altı ölçümün
+yitirilmesine yol açar ve bilgisayar ölçüm sırasında uyku durumuna geçmez.</li>
+</ul>
+
+<h3>0.9.2: ses efektleri ve klavye</h3>
+<ul>
+<li>Işık, müziğin vuruşlarıyla daha iyi eşleşir; halkalar, dönüşler ve geçişler müziğin temposuna uyar.</li>
+<li><b>Eşitle…</b> ışığı sesle eşitler; bu, örneğin kablosuz kulaklıklarda yararlıdır.</li>
+<li><b>Ses kaynağı</b> olarak mikrofon seçilebilir ve ortamdaki müzik izlenebilir. Bu seçenek varsayılan olarak kapalıdır ve ses kaydedilmez.</li>
+<li>Sessizlikte çizim durdurulur. <b>Pilde güç tasarrufu</b> çizim sıklığını azaltır.</li>
+</ul>
+
+<h3>0.9.2: ekran kartları, işlemci ve fanlar</h3>
+<ul>
+<li><b>NVIDIA Eğrisi:</b> seçili noktalar birlikte taşınır, <b>Düzenlemeleri geri yükle</b> kaydedilmemiş düzenlemeleri geri getirir ve sayfa
+kilitliyken de incelenebilir.</li>
+<li><b>AMD GPU:</b> profil yükleme ve undervolt adımları yalnızca belirtilen değerleri değiştirir. Daha fazla kart desteklenir.</li>
+<li><b>Intel undervolt:</b> Uygula yalnızca işaretli değerleri yazar. Başarısız bir yazma işleminin sonucu açıkça bildirilir.</li>
+<li><b>Curve Optimizer</b> yalnızca alanlarda gösterilen ofsetleri gönderir.</li>
+<li><b>Fanlar:</b> oturum kapatıldığında, bilgisayar kapanırken ve Centurion çöktüğünde veya zorla sonlandırıldığında sabit hız Otomatik'e döner.</li>
+<li><b>Legion Pro 5 16IRX8 (82WK), BIOS KWCN54WW:</b> kapak logosu ışığı, beyaz klavye ışığı, GPU güç sınırları ve PL1 süresi desteklenir. Bu
+özellikler ilgili dizüstünde henüz denenmemiştir.</li>
+<li><b>Donanım yazılımı:</b> bu arada değişmiş olan bir sınırın üzerine yazılmaz.</li>
+</ul>
+
+<h3>0.9.2: sahneler, ağ ve Sağlık</h3>
+<ul>
+<li>Geçici bir sahneden sonra doğru sahneye dönülür. <b>Mevcut durumu yakala</b> tüm değerleri eksiksiz kaydeder.</li>
+<li>Yenilenen <b>Wi-Fi Kanal Görünümü</b>, kanalınızı kaç ağın paylaştığını ve en az yoğun kanalları gösterir.</li>
+<li>Sağlık, eksik ölçümleri olumlu sonuç olarak göstermez. Sistem bilgisi sayfasındaki <b>Tümünü kopyala</b> bağlama noktalarını içermez.</li>
+<li>Tema veya dil değişikliği için yapılan yeniden başlatmanın ardından kilit PIN'i yeniden istenir.</li>
+</ul>
+
+<h3>0.9.1: Optimizasyon: yeni sayfa</h3>
 <ul>
 <li>Tek çerçevede dört görünüm: <b>Ayarlar</b>, <b>Otomatik ayar</b>, <b>Ön ayarlar</b> ve <b>Geçmiş</b>. Her ayar ne yaptığını ve
 kalibrasyonun bu bilgisayarda ne ölçtüğünü sade sözlerle söylüyor.</li>
@@ -53,7 +138,7 @@ dönüyor. Veri kaybettirebilecek bir ayar ayrıca işaretlenmek istiyor.</li>
 <li>33 yeni çekirdek, ağ ve depolama ayarı ile NPU güç modu.</li>
 </ul>
 
-<h3>Kalibrasyon ve otomatik ayar</h3>
+<h3>0.9.1: Kalibrasyon ve otomatik ayar</h3>
 <ul>
 <li>Yeni kalibrasyon penceresi: seçimi otomatiğe bırakın ya da ölçülecek grupları seçin. Çubuklar en çok hangisinin veriye ihtiyacı
 olduğunu gösteriyor.</li>
@@ -64,7 +149,7 @@ olduğunu gösteriyor.</li>
 <li>Düzeltildi: bir ön ayar etkinken <b>Şimdi kalibre et</b> hiçbir şey yapmıyordu, bazı koşular da geri yükleme eksik diye bitiyordu.</li>
 </ul>
 
-<h3>İşlemci ve ekran kartı</h3>
+<h3>0.9.1: İşlemci ve ekran kartı</h3>
 <ul>
 <li><b>GPU Eğrisi:</b> <b>Undervolt planlayıcı…</b> bir hedefle başlıyor, GPU testlerinizde hangi gerilimlerin geçip kaldığını hatırlıyor
 ve sıradaki değeri söylüyor. Test sırasında bilgisayar kapanırsa sonraki açılış bunu başarısız diye kaydediyor. Seçili birkaç nokta birlikte taşınıyor.</li>
@@ -76,7 +161,7 @@ düzenlemeler korunuyor.</li>
 <li><b>Intel undervolt:</b> bütün yazmaçlar yeniden denetlendi. Voltaj yazma dahil bir Core Ultra 7 255HX üzerinde denendi.</li>
 </ul>
 
-<h3>Sahneler</h3>
+<h3>0.9.1: Sahneler</h3>
 <ul>
 <li><b>Uygulama ve oyun kuralları</b> kayıtlı her sahneyi kullanabiliyor. Uygulama kapanınca, elle uyguladığınız bir sahne de olsa, önceki
 sahne geri geliyor.</li>
@@ -86,7 +171,7 @@ tuşlarını kullanabiliyor.</li>
 <li>Düzeltildi: CPU stres testi sürerken sahne değiştirme ve HDR'yi kapatan bir sahneden sonraki parlaklık.</li>
 </ul>
 
-<h3>Sağlık ve tanılama</h3>
+<h3>0.9.1: Sağlık ve tanılama</h3>
 <ul>
 <li><b>Sistem bilgisi</b>, bu bilgisayarla ilgili her şeyin bulunduğu yeni bir sayfa; destek isterken kopyalanabiliyor.</li>
 <li><b>Açılış geçmişi</b> her oturumda ne olduğunu anlatıyor. <b>Canlı ölçümler</b> ne anlama geldiklerini söylüyor ve birkaçı birlikte
@@ -95,18 +180,18 @@ tuşlarını kullanabiliyor.</li>
 <li>İncelendi diye işaretlediğiniz hatalar artık her başlangıçta yeniden bildirilmiyor.</li>
 </ul>
 
-<h3>Ağ</h3>
+<h3>0.9.1: Ağ</h3>
 <ul>
 <li><b>Wi-Fi kanal görünümü</b> üç bandı grafikle gösteriyor, kanallarınızı kaç ağın paylaştığını söylüyor ve artık boş açılmıyor.</li>
 </ul>
 
-<h3>Aydınlatma</h3>
+<h3>0.9.1: Aydınlatma</h3>
 <ul>
 <li>Çizim artık gerçek klavyeniz; düzeni algılanıyor, Türkçe dahil. Efektler arka ve ön ışık şeritlerinde devam ediyor.</li>
 <li>Bütün ses efektleri yenilendi. Ekran efektleri ve genel kısayollar KDE Wayland'de yeniden çalışıyor.</li>
 </ul>
 
-<h3>Düzen ve hız</h3>
+<h3>0.9.1: Düzen ve hız</h3>
 <ul>
 <li>Üstte ortalanmış çubuk, simetrik kartlar ve sayfayı artık kaydırmayan sekmeler.</li>
 <li>Sade çizim: ışıma, renk geçişi, cam efekti ve animasyon yok.</li>
@@ -115,7 +200,7 @@ tuşlarını kullanabiliyor.</li>
 <li>Tepside gizliyken çok daha az iş ve bellek. Düzeltildi: açık Sahneler sayfası bir işlemci iş parçacığını sürekli meşgul ediyordu.</li>
 </ul>
 
-<h3>Güvenlik</h3>
+<h3>0.9.1: Güvenlik</h3>
 <ul>
 <li>PIN ile açılan kilit yalnızca pencereye ait; Centurion'un başlattığı programlar onu kullanamıyor.</li>
 <li>Ağ korumasındaki ve sistem ayarlarındaki değişiklikler her seferinde yönetici parolası istiyor.</li>

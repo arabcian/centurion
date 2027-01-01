@@ -1,4 +1,5 @@
 #include "pageparts.h"
+#include "guisettings.h"
 #include "sleeppage.h"
 #include "glyphs.h"
 #include "sysadmin.h"
@@ -41,7 +42,7 @@ static constexpr int MAX_ROWS = 200;
 
 // gui.ini, where the bag warning's limit is kept (LidWatch reads it).
 static QSettings guiSettings() {
-    return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"), QSettings::IniFormat);
+    return QSettings(guisettings::file(), QSettings::IniFormat);
 }
 
 static QString rd(const QString &p, qint64 max = 4096) {
@@ -319,17 +320,17 @@ void SleepPage::refresh() {
     }
     if (!mode.isEmpty())
         p << tr("Suspend mode: <b>%1</b>%2").arg(mode == QLatin1String("s2idle") ? tr("s2idle (modern standby)") : mode == QLatin1String("deep") ? tr("deep (S3)") : mode,
-                                                           modes.split(' ').size() > 1 ? QStringLiteral(" (offered: %1)").arg(QString(modes).remove('[').remove(']')) : QString());
+                                                           modes.split(' ').size() > 1 ? tr(" (offered: %1)").arg(QString(modes).remove('[').remove(']')) : QString());
     if (const QString ok = rd(s + "success"); !ok.isEmpty())
-        p << QStringLiteral("since boot: %1 suspends, <span style='color:%2'>%3 failed</span>").arg(ok, rd(s + "fail").toInt() ? theme::DANGER : theme::OK, rd(s + "fail"));
+        p << tr("since boot: %1 suspends, <span style='color:%2'>%3 failed</span>").arg(ok, rd(s + "fail").toInt() ? theme::DANGER : theme::OK, rd(s + "fail"));
     if (const int fails = rd(s + "fail").toInt(); fails > 0) {
         QString last = rd(s + "last_failed_dev");
         if (const QString step = rd(s + "last_failed_step"); !step.isEmpty()) last += (last.isEmpty() ? QString() : QStringLiteral(" · ")) + step;
         if (const QString err = rd(s + "last_failed_errno"); !err.isEmpty() && err != QLatin1String("0")) last += QStringLiteral(" · errno ") + err;
-        if (!last.isEmpty()) p << QStringLiteral("last failure: ") + last.toHtmlEscaped();
+        if (!last.isEmpty()) p << tr("last failure: %1").arg(last.toHtmlEscaped());
     }
     if (const QString hw = rd(s + "total_hw_sleep"); !hw.isEmpty())
-        p << QStringLiteral("hardware sleep since boot: %1 h (longest %2 h)").arg(hw.toDouble() / 3.6e9, 0, 'f', 1).arg(rd(s + "max_hw_sleep").toDouble() / 3.6e9, 0, 'f', 1);
+        p << tr("hardware sleep since boot: %1 h (longest %2 h)").arg(hw.toDouble() / 3.6e9, 0, 'f', 1).arg(rd(s + "max_hw_sleep").toDouble() / 3.6e9, 0, 'f', 1);
     summary_->setText(p.isEmpty() ? tr("This kernel reports no suspend statistics.") : p.join(QStringLiteral(" &nbsp;·&nbsp; ")));
     fillSleeps();
     fillWake();
@@ -357,9 +358,9 @@ void SleepPage::fillSleeps() {
     for (const auto &o : rows) { const auto key = QJsonDocument(o).toJson(QJsonDocument::Compact); if (!seen.contains(key)) { seen.insert(key); unique << o; } }
     rows = unique;
     historyRows_ = rows.mid(std::max(qsizetype(0), rows.size() - MAX_ROWS));
-    fillAdvice(rows);
     QList<sleepadvice::Sleep> parsed;
     for (const QJsonObject &o : rows) parsed << sleepadvice::parse(o);
+    fillAdvice(parsed);
     diag_->setVisible(sleepadvice::hwSleepIdle(parsed));
     std::reverse(rows.begin(), rows.end());
     double drainSum = 0, hoursSum = 0;
@@ -409,14 +410,20 @@ void SleepPage::fillSleeps() {
                                 : tr("Battery drain shows for sleeps of 15 min or more that started on battery."));
 }
 
+/// The lines of /proc/acpi/wakeup without the heading: device, S-state, status and, for most, the sysfs node.
+static QList<QStringList> wakeDevices() {
+    QList<QStringList> out;
+    for (const QString &line : rd(QStringLiteral("/proc/acpi/wakeup"), 64 * 1024).split('\n').mid(1))
+        if (const QStringList f = line.simplified().split(' '); f.size() >= 3) out << f;
+    return out;
+}
+static bool wakes(const QStringList &device) { return device.at(2).contains(QLatin1String("enabled")); }
+
 void SleepPage::fillWake() {
     filling_ = true;
     wake_->clear();
-    const QStringList lines = rd(QStringLiteral("/proc/acpi/wakeup"), 64 * 1024).split('\n');
-    for (int i = 1; i < lines.size(); ++i) {
-        const QStringList f = lines.at(i).simplified().split(' ');
-        if (f.size() < 3) continue;
-        const bool on = f.at(2).contains(QLatin1String("enabled"));
+    for (const QStringList &f : wakeDevices()) {
+        const bool on = wakes(f);
         auto *it = new QTreeWidgetItem({f.at(0), f.at(1), QString(), f.size() > 3 ? f.at(3) : QString()});
         it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
         it->setCheckState(2, on ? Qt::Checked : Qt::Unchecked);
@@ -441,11 +448,8 @@ void SleepPage::fillWake() {
 /// a PCI controller matches by its address, a USB device behind it through its sysfs ancestors.
 static std::function<QString(const QString &)> wakeResolver() {
     QHash<QString, QString> byNode;  // "0000:00:14.0" → "XHC0"; enabled devices only
-    const QStringList lines = rd(QStringLiteral("/proc/acpi/wakeup"), 64 * 1024).split('\n');
-    for (int i = 1; i < lines.size(); ++i) {
-        const QStringList f = lines.at(i).simplified().split(' ');
-        if (f.size() >= 4 && f.at(2).contains(QLatin1String("enabled"))) byNode.insert(f.at(3).section(':', 1), f.at(0));
-    }
+    for (const QStringList &f : wakeDevices())
+        if (f.size() > 3 && wakes(f)) byNode.insert(f.at(3).section(':', 1), f.at(0));
     QHash<QString, QString> pathOf;  // wakeup-source name → its sysfs path (under the device that owns it)
     for (const QString &w : QDir(QStringLiteral("/sys/class/wakeup")).entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System))
         pathOf.insert(rd("/sys/class/wakeup/" + w + "/name").replace(' ', '_'),  // as the sleep hook logs it
@@ -458,11 +462,9 @@ static std::function<QString(const QString &)> wakeResolver() {
     };
 }
 
-void SleepPage::fillAdvice(const QList<QJsonObject> &rowsOldestFirst) {
+void SleepPage::fillAdvice(const QList<sleepadvice::Sleep> &oldestFirst) {
     qDeleteAll(advice_->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly));
-    QList<sleepadvice::Sleep> rows;
-    for (const QJsonObject &o : rowsOldestFirst) rows << sleepadvice::parse(o);
-    for (const sleepadvice::Advice &a : sleepadvice::analyse(rows, wakeResolver())) {
+    for (const sleepadvice::Advice &a : sleepadvice::analyse(oldestFirst, wakeResolver())) {
         auto *line = new QWidget;
         auto *h = new QHBoxLayout(line);
         h->setContentsMargins(0, 0, 0, 0);

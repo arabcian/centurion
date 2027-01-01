@@ -42,7 +42,6 @@ private:
     QTabWidget *tabs_;
     QTableWidget *table_;
     QWidget *tableBox_;
-    QComboBox *addKind_ = nullptr;
     QPlainTextEdit *text_;
     QPushButton *save_, *restore_, *recommend_;
     QString disk_;               // the file as last read

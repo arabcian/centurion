@@ -1,7 +1,7 @@
 <html>
 <body>
-<h2>What's new in Centurion 0.9.1</h2>
-<p>The new page layout and features, drawn plainly for modest hardware.</p>
+<h2>What's new in Centurion 0.9.2 (beta)</h2>
+<p>The improvements since 0.9.1 first, then 0.9.1 itself: the new page layout, drawn plainly for modest hardware.</p>
 
 <h3 class="important">Important: approve your presets and scenes</h3>
 <p><b>Why it matters.</b> Centurion writes to your processor, graphics card, firmware and kernel as the administrator. Your
@@ -25,6 +25,8 @@ keep them with the approval box checked.</li>
 
 <h3 class="important">Important: also do this once</h3>
 <ul>
+<li><b>Apply each NVIDIA profile you use once from the unlocked window</b>, above all the ones in scenes and "GAMING" for game mode. A locked window
+applies approved profiles only, and profiles saved earlier wait for that approval.</li>
 <li><b>Renew a four-digit PIN.</b> New PINs have 6 to 12 digits, or are a passphrase of 12 to 64 characters. An old one keeps working, but
 it is all that stands between a program on your computer and your hardware limits. Press <b>Change PIN…</b> above.</li>
 <li><b>Risky settings now need your yes.</b> Scenes, games and startup write a risky value only if you kept it once on this computer. Risky values in
@@ -37,7 +39,84 @@ are paused, fix the cause first, usually an undervolt that is too deep, then pre
 Remove it, or compare it with the installed file. If you never made one, there is nothing to do.</li>
 </ul>
 
-<h3>Optimize: a new page</h3>
+<h3>0.9.2: safety and locks</h3>
+<ul>
+<li><b>A locked window resets, and applies what you approved; nothing else.</b> That now includes NVIDIA profiles, on the page, in the tray, in scenes and
+in game mode.</li>
+<li><b>Imported scenes</b> that change settings when a game starts ask first, and stay switched off unless you turn them on.</li>
+<li><b>Ways back hold better:</b> a GPU trial whose rollback failed takes the card back to stock, and Optimize keeps the old value of a tried setting until
+it has been put back.</li>
+<li><b>Power limits:</b> PL1 and PL2 in Optimize go no higher than the laptop's firmware allows, or the processor's rated power where the firmware names no
+range.</li>
+</ul>
+
+<h3>0.9.2: Optimize</h3>
+<ul>
+<li><b>Arrows beside Apply</b> go back to the view, group or preset you came from, and forward again (<b>Alt+Left</b>, <b>Alt+Right</b>). Waiting changes stay.</li>
+<li><b>The PCIe link speed</b> is set in Health → Misc → PCIe only, with an automatic way back. Old presets that contain it still work; that setting is skipped.</li>
+<li>New settings: <b>Lockup watchdog CPUs</b> and <b>AccECN counters in the TCP header</b>. No preset sets them.</li>
+</ul>
+
+<h3>0.9.2: laptops and firmware</h3>
+<ul>
+<li><b>Legion Pro 5 16IRX8 (82WK):</b> BIOS KWCN47WW is supported like KWCN54WW. PL1, PL2, the fan curve and four more limits can be set in the Custom profile.
+Not yet tried on that laptop.</li>
+<li><b>Fan curve, fan speeds, lights and firmware switches are found again</b> on kernels that number every WMI device, such as Gentoo's distribution
+kernel 6.18.</li>
+<li><b>Extreme is called Extreme.</b> The profile that older kernels call <code>performance</code> is shown by what it does.</li>
+<li><b>Intel:</b> a turbo switched off by the firmware is recognised, and PL4 is found on Raptor Lake HX.</li>
+</ul>
+
+<h3>0.9.2: backups, privacy and Health</h3>
+<ul>
+<li><b>System backup</b> marks an image that failed its check, says when an image is not encrypted, and clears away what a power cut left unfinished.</li>
+<li><b>Restore</b> says which files could not be put back, and marks a target when it stopped halfway.</li>
+<li><b>Your data is yours to delete:</b> game history, traffic totals and the background record have their own delete function, and
+<code>sudo centurion-purge</code> asks group by group.</li>
+<li>Hardware and diagnostic reports leave out more addresses, serial numbers and names.</li>
+</ul>
+
+<h3>0.9.2: lighting</h3>
+<ul>
+<li>Sound effects no longer stand still for a moment before each beat.</li>
+</ul>
+
+<h3>0.9.2: calibration wastes less of your time</h3>
+<ul>
+<li><b>Earlier measurements count again</b> that a changed screen brightness or a full power budget had weakened. Nothing has to be measured again. Autotune may
+propose other values than before, and its first run takes longer.</li>
+<li><b>An interrupted calibration can go on:</b> the calibration window offers <b>Resume</b>. A crash costs at most six runs, and the computer no longer
+falls asleep in between.</li>
+</ul>
+
+<h3>0.9.2: sound effects and the keyboard</h3>
+<ul>
+<li>The light falls on the beat more exactly, and rings, turns and fades move at the tempo of the music.</li>
+<li><b>Sync…</b> sets the light against the sound, for example for wireless headphones.</li>
+<li><b>Sound source</b> can follow music in the room through the microphone. It is off by default, and nothing is recorded.</li>
+<li>Drawing rests in silence, and <b>Save power on battery</b> draws less.</li>
+</ul>
+
+<h3>0.9.2: graphics cards, processor and fans</h3>
+<ul>
+<li><b>NVIDIA Curve:</b> several selected points move together, <b>Restore Edits</b> brings unsaved edits back, and a locked page can still be looked at.</li>
+<li><b>AMD GPU:</b> loading a profile or taking an undervolt step changes only what it says, and more cards have their controls.</li>
+<li><b>Intel undervolt:</b> Apply writes only what is ticked, and a failed write says what became of it.</li>
+<li><b>Curve Optimizer</b> no longer sends other offsets than the fields show.</li>
+<li><b>Fans:</b> a fixed speed goes back to Auto when you log out or shut down, and also when Centurion crashes or is killed.</li>
+<li><b>Legion Pro 5 16IRX8 (82WK) with BIOS KWCN54WW:</b> lid logo light, white keyboard light, GPU power limits and PL1 tau. Not yet tried on that laptop.</li>
+<li><b>Firmware:</b> a limit that changed meanwhile is no longer overwritten.</li>
+</ul>
+
+<h3>0.9.2: scenes, network and Health</h3>
+<ul>
+<li>Return finds the right scene again after a temporary one, and <b>Capture current</b> loses no values.</li>
+<li><b>Wi-Fi Channel View</b> has a new look and says how many networks share your channels and where the fewest are.</li>
+<li>Health no longer shows a missing reading as a good result, and <b>Copy All</b> in System Info leaves out your mount paths.</li>
+<li>A restart for a theme or language asks for the unlock PIN again.</li>
+</ul>
+
+<h3>0.9.1: Optimize: a new page</h3>
 <ul>
 <li>Four views on one frame: <b>Settings</b>, <b>Autotune</b>, <b>Presets</b> and <b>History</b>. Every setting says in plain words what it does and what
 the calibration measured for it on this computer.</li>
@@ -50,7 +129,7 @@ One that can cost data needs its own tick.</li>
 <li>33 more kernel, network and storage settings, and an NPU power mode.</li>
 </ul>
 
-<h3>Calibration and Autotune</h3>
+<h3>0.9.1: Calibration and Autotune</h3>
 <ul>
 <li>A new calibration window: leave it to the automatic choice, or pick the groups to measure. Bars show which ones need data most.</li>
 <li>The daily disk write limit is planned for and no longer ends the calibration. Fans run at full speed only if you ask for it.</li>
@@ -60,7 +139,7 @@ One that can cost data needs its own tick.</li>
 <li>Fixed: <b>Calibrate now</b> did nothing while a preset was active, and some runs ended with "restore incomplete".</li>
 </ul>
 
-<h3>Processor and graphics</h3>
+<h3>0.9.1: Processor and graphics</h3>
 <ul>
 <li><b>GPU Curve:</b> the <b>Undervolt planner…</b> starts from a goal, remembers which voltages passed or failed your GPU tests and names the
 next one to try. If the machine goes down during a test, the next start records it as a failure. Several selected points move together.</li>
@@ -71,7 +150,7 @@ next one to try. If the machine goes down during a test, the next start records 
 <li><b>Intel undervolt:</b> every register was checked again. Run on a Core Ultra 7 255HX, voltage writes included.</li>
 </ul>
 
-<h3>Scenes</h3>
+<h3>0.9.1: Scenes</h3>
 <ul>
 <li><b>App and game rules</b> can use every saved scene. When the app closes, the scene that was active before comes back, also one you
 applied by hand.</li>
@@ -80,7 +159,7 @@ applied by hand.</li>
 <li>Fixed: changing the scene during the CPU stress test, and the brightness after a scene that turns HDR off.</li>
 </ul>
 
-<h3>Health and diagnostics</h3>
+<h3>0.9.1: Health and diagnostics</h3>
 <ul>
 <li><b>System Information</b> is a new page with everything about this computer, ready to copy for a support request.</li>
 <li><b>Boot history</b> tells what happened in each session. <b>Live measurements</b> say what they mean, and several can run at once.</li>
@@ -88,18 +167,18 @@ applied by hand.</li>
 <li>Errors you marked reviewed are no longer announced at every start.</li>
 </ul>
 
-<h3>Network</h3>
+<h3>0.9.1: Network</h3>
 <ul>
 <li><b>Wi-Fi Channel View</b> shows the three bands as a chart, says how many networks share your channels, and no longer opens empty.</li>
 </ul>
 
-<h3>Lighting</h3>
+<h3>0.9.1: Lighting</h3>
 <ul>
 <li>The drawing is your real keyboard, its layout detected, Turkish included. Effects continue on the rear and front light strips.</li>
 <li>Every sound effect was reworked. Screen effects and global shortcuts work again on KDE Wayland.</li>
 </ul>
 
-<h3>Layout and speed</h3>
+<h3>0.9.1: Layout and speed</h3>
 <ul>
 <li>A centred bar at the top, symmetric cards, and tabs that no longer move the page.</li>
 <li>Drawn flat: no glow, gradients, glass or animation.</li>
@@ -108,7 +187,7 @@ applied by hand.</li>
 <li>Far less work and memory while hidden in the tray. Fixed: the open Scenes page kept a processor thread busy.</li>
 </ul>
 
-<h3>Security</h3>
+<h3>0.9.1: Security</h3>
 <ul>
 <li>The PIN unlock belongs to the window alone; programs that Centurion starts cannot use it.</li>
 <li>Changes to the network guard and to system settings ask for the administrator password every time.</li>

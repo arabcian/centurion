@@ -1,6 +1,6 @@
 #pragma once
 // Experimental: the Wi-Fi Channel View. Every band as a chart of who takes which channels, a count per channel, one
-// sentence that says what it means, and the same networks as a table. Shows what it is given; NetPage reads and scans.
+// sentence that says what it means, and the same networks as a table. Shows what it is given; WifiTab reads and scans.
 #include "wifichannels.h"
 
 #include <QDialog>

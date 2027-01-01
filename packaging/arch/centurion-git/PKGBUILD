@@ -3,7 +3,7 @@
 pkgname=centurion-git
 # Versions were renumbered from 2.0.0 down to 0.9.0: the epoch keeps 0.9.x an upgrade over 2.0.0.
 epoch=1
-pkgver=0.9.1.r0.g0000000
+pkgver=0.9.2.r0.g0000000
 pkgrel=1
 pkgdesc='Power profile, firmware attribute and CPU/GPU curve tuning for Lenovo Legion laptops'
 arch=('x86_64')
@@ -100,7 +100,7 @@ package() {
   # OpenRC scripts are of no use on Arch.
   rm -r "$pkgdir/etc/init.d"
   install -Dm644 -t "$pkgdir/usr/share/doc/centurion" README.md NOTICE DISCLAIMER.md \
-    docs/{HANDBOOK,TECHNICAL,AUTOTUNE,AUTOTUNE_ESTIMATES,HEALTH_CENTER_FEATURES,HEALTH_DIAGNOSTICS,RYZEN_TRIALS}.md
+    docs/{HANDBOOK,TUTORIAL,TUTORIAL_TR,TECHNICAL,AUTOTUNE,AUTOTUNE_ESTIMATES,HEALTH_CENTER_FEATURES,HEALTH_DIAGNOSTICS,RYZEN_TRIALS}.md
   # The bundled heading fonts.
   install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" gui/data/fonts/OFL-*.txt
 }

@@ -6,7 +6,8 @@ use centurion_helpers::autotune::{Goal, Weights, JOINT_MARGIN, JOINT_MODESTY, MA
 const DOC: &str = include_str!("../../../docs/AUTOTUNE.md");
 const AUTOTUNE_RS: &str = include_str!("../src/autotune.rs");
 const CALIB_RS: &str = include_str!("../src/calib.rs");
-const GUI: &str = include_str!("../../../gui/src/optimizetab.cpp");
+
+include!("common/optimizetab.rs");
 
 /// The value of `const NAME: f64 = <v>;` in a source file.
 fn src_const(src: &str, name: &str) -> f64 {
@@ -41,7 +42,8 @@ fn weight_table_matches_code() {
 
 #[test]
 fn gui_fallback_weights_match_code() {
-    let body = &GUI[GUI.find("fallbackWeights(const QString &goal)").expect("fallbackWeights")..];
+    let gui = optimizetab_source();
+    let body = &gui[gui.find("fallbackWeights(const QString &goal)").expect("fallbackWeights")..];
     let body = &body[..body.find("\n}").unwrap()];
     for (g, _, key) in GOALS {
         let line = if key.is_empty() {

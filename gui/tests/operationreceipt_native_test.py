@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Exercise actual registry transition and receipt classification without Qt."""
-from pathlib import Path
-import os, subprocess, tempfile
-root=Path(__file__).resolve().parents[1]
+from native_runner import CHOSEN, run
+
 code=r'''
 #include "operationregistry.h"
 #include "tunereceipt.h"
@@ -42,9 +41,5 @@ int main() {
     e={true,true,false,1,0,3,1,std::numeric_limits<long long>::max(),0}; assert(classify(e)==Status::Unverified);
 }
 '''
-with tempfile.TemporaryDirectory() as d:
-    p=Path(d)/'test.cpp'; p.write_text(code)
-    flags=os.environ.get('CENTURION_TEST_CXXFLAGS','-O2').split()
-    subprocess.run([os.environ.get('CXX','g++'),'-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(p),'-o',str(Path(d)/'test')],check=True)
-    subprocess.run([str(Path(d)/'test')],check=True)
+run(code, [CHOSEN])
 print('PASS helper lifetime and receipt classification')

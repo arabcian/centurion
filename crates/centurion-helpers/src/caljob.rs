@@ -69,13 +69,11 @@ pub fn scene(scene: &str) -> Result<Value, String> {
     let id = std::env::var("CENTURION_CALIBRATE_RUN_ID").map_err(|_| "missing managed run id")?;
     scene_snapshot(&id, scene)
 }
-// A managed verification accepts only a named, approved preset snapshot.
+/// A managed verification accepts only a named, approved preset snapshot.
 /// The caller supplies the exact values it reviewed and goal/weight criteria,
 /// not a file path, command line, or arbitrary tuning values.
 fn preset_name(v: &Value) -> Result<&str, String> {
-    v.as_str().filter(|s| !s.is_empty() && s.len() <= 64 && !s.starts_with(['.', '-'])
-        && !s.contains("..") && s.bytes().all(|c| c.is_ascii_alphanumeric() || b" _-.".contains(&c)))
-        .ok_or_else(|| "invalid verification preset name".into())
+    v.as_str().filter(|s| crate::tune::valid_preset_name(s)).ok_or_else(|| "invalid verification preset name".into())
 }
 pub fn valid_weights(v: &Value) -> bool {
     v.as_object().is_some_and(|o| o.iter().all(|(k, v)| crate::autotune::Weights::KEYS.contains(&k.as_str())
@@ -513,7 +511,8 @@ mod tests {
         assert!(matches_id(&snapshot,id));
         let mut edited=approved.clone();edited["values"]["vm.swappiness"]=json!("20");
         assert!(verify_snapshot_body(id,&req,&edited).is_err());
-        for bad in ["--restore","../evil",".foo","abc..def","test/other",""] {
+        for good in ["Oyun şöleni 2", "A_b.c-d"] { assert_eq!(preset_name(&json!(good)), Ok(good)); }
+        for bad in ["--restore","../evil",".foo"," foo","abc..def","test/other",""] {
             let mut r=req.clone();r["preset"]=json!(bad);
             assert!(verify_options(&r).is_err());
         }

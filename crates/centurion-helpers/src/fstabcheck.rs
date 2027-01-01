@@ -8,6 +8,7 @@
 //! Sources (read-only, no program is run): /dev/disk/by-{uuid,partuuid,label,partlabel}, /sys/class/block,
 //! /dev/mapper, the udev database (/run/udev/data/b<major>:<minor>, ID_FS_TYPE) and /proc/filesystems.
 
+use crate::distro::unescape_octal;
 use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -46,9 +47,6 @@ fn udev_unescape(s: &str) -> String {
     }
     String::from_utf8_lossy(&out).into_owned()
 }
-
-/// fstab escapes spaces as \040.
-fn fstab_unescape(s: &str) -> String { s.replace("\\040", " ").replace("\\011", "\t") }
 
 /// ID_FS_TYPE of a block device node, from the udev database.
 fn fs_type_of(node: &Path) -> Option<String> {
@@ -122,7 +120,7 @@ fn entries(text: &str) -> Vec<&str> {
 pub fn changed_mount_points(old: &str, new: &str) -> Vec<String> {
     let before: HashSet<&str> = entries(old).into_iter().collect();
     entries(new).into_iter().filter(|l| !before.contains(l))
-        .filter_map(|l| l.split_whitespace().nth(1).map(fstab_unescape)).filter(|m| m.starts_with('/')).collect()
+        .filter_map(|l| l.split_whitespace().nth(1).map(unescape_octal)).filter(|m| m.starts_with('/')).collect()
 }
 
 /// Findings for the lines `new` adds or changes compared with `old`. Empty = nothing to report.
@@ -136,19 +134,19 @@ pub fn check(old: &str, new: &str, disks: &Disks) -> Vec<String> {
         let f: Vec<&str> = line.split_whitespace().collect();
         let no = n + 1;
         if let Some(mp) = f.get(1).filter(|m| m.starts_with('/')) {
-            if let Some(first) = seen_mounts.insert(fstab_unescape(mp), no) {
+            if let Some(first) = seen_mounts.insert(unescape_octal(mp), no) {
                 if !before.contains(line) { out.push(format!("line {no}: {mp} is already mounted by line {first}")); }
             }
         }
         if before.contains(line) { continue; }
         if f.len() < 4 || f.len() > 6 { out.push(format!("line {no}: an fstab entry has 4 to 6 fields, this one has {}", f.len())); continue; }
-        let (spec, mp, fstype, opts) = (f[0], fstab_unescape(f[1]), f[2], f[3]);
+        let (spec, mp, fstype, opts) = (f[0], unescape_octal(f[1]), f[2], f[3]);
         let optional = opts.split(',').any(|o| o == "nofail" || o == "noauto");
         // The device.
         let mut detected: Option<Option<String>> = None;  // Some(type) when the device was found
         if let Some((key, val)) = spec.split_once('=').filter(|(k, _)| ID_DIRS.iter().any(|(d, _)| d == k)) {
             let key = ID_DIRS.iter().find(|(d, _)| *d == key).map(|(d, _)| *d).unwrap_or("UUID");
-            let val = fstab_unescape(val.trim_matches('"'));
+            let val = unescape_octal(val.trim_matches('"'));
             let empty = HashMap::new();
             let have = disks.ids.get(key).unwrap_or(&empty);
             let hit = have.get(&val).or_else(|| if key.ends_with("UUID") { have.iter().find(|(k, _)| k.eq_ignore_ascii_case(&val)).map(|(_, v)| v) } else { None });

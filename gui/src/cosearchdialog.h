@@ -47,6 +47,12 @@ protected:
     void closeEvent(QCloseEvent *event) override;
     void reject() override;
 private:
+    struct Form;
+    Form buildForm();
+    QPushButton *readmeButton();
+    void arrangeExperimental(const Form &f);
+    void connectFields();
+    void startWatches();
     void start();
     void startPrepared();
     void verifyPrepared();

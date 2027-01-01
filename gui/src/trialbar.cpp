@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "guisettings.h"
 #include "trialbar.h"
 #include "theme.h"
 #include <QCheckBox>
@@ -30,8 +31,7 @@ qint64 TrialBar::nowMs() {
 }
 
 static QSettings guiIni() {
-    return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"),
-                     QSettings::IniFormat);
+    return QSettings(guisettings::file(), QSettings::IniFormat);
 }
 
 TrialBar::TrialBar(const QString &key, Mode mode, QWidget *parent) : QFrame(parent), key_(key) {

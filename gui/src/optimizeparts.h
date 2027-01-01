@@ -492,6 +492,12 @@ public:
             key->setEnabled(on);
         }
     }
+    /// Puts a key at each side of the primary one. Both have one width, so the primary stays on the axis.
+    void flank(QPushButton *before, QPushButton *after) {
+        auto *row = static_cast<QHBoxLayout *>(primary->parentWidget()->layout());
+        row->insertWidget(0, before, 0, Qt::AlignVCenter);
+        row->addWidget(after, 0, Qt::AlignVCenter);
+    }
     /// `html` may hold a link. The badge says how much of the forecast was measured.
     void say(const QString &html, const char *tone, const QString &badge = {}) {
         const QString text = tone ? QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(tone), html) : html;
@@ -528,7 +534,7 @@ protected:
     }
 private:
     Bar(QPushButton *one, QPushButton *two, QPushButton *main, QLabel *sentence, QLabel *badge)
-        : Trio(keys(one, two), main, side(sentence, badge), 58, 18), first(one), second(two), primary(main), sentence_(sentence), badge_(badge) {
+        : Trio(keys(one, two), pageparts::strip({main}), side(sentence, badge), 58, 18), first(one), second(two), primary(main), sentence_(sentence), badge_(badge) {
         setObjectName(QStringLiteral("actionBar"));
         pageparts::primary(main);
         main->setMinimumWidth(216);

@@ -2,14 +2,14 @@
 
 ## 30 Aralık 2026 güncellemesi
 
-Toplam 594 ayar tanımı var. Bu sürümde eklenen iki satır elle seçilir; yerleşik profiller, kalibrasyon ve Autotune bunları seçmez. Çekirdeğin sunmadığı dosyanın satırı görünmez.
+Toplam 590 ayar tanımı var. Bu sürümde eklenen iki satır elle seçilir; yerleşik profiller, kalibrasyon ve Autotune bunları seçmez. Çekirdeğin sunmadığı dosyanın satırı görünmez. `pci.link_cap1`–`pci.link_cap4` kaldırıldı: PCIe nesli Health Center → Misc → PCIe → Edit settings bölümünden ayarlanır.
 
 | Sayfa | Anahtar | Kapsam ve sınırlar |
 |---|---|---|
 | Kernel Tuning | `kernel.watchdog_cpumask` | Kilitlenme algılayıcısının izlediği işlemciler: hepsi, bir CCD ya da P / E çekirdekleri. Dışarıda kalan işlemcideki takılma bildirilmez. |
 | Network Tuning | `net.tcp_ecn_option` | 0–2. Yalnız `net.tcp_ecn` 3, 4 veya 5 iken etkilidir. |
 
-Değişen satırlar: `net.tcp_ecn` Accurate ECN olan çekirdekte 5'e kadar gider, ötekilerde sınır 2'dir. `cpu.rapl_pl1` ve `cpu.rapl_pl2` satırlarının üst sınırı donanım yazılımının `ppt_pl1_spl` / `ppt_pl2_sppt` aralığından gelir; aralık yoksa sınır, işlemcinin anma gücü (TDP) ile açılıştaki değerin büyüğüdür, ikisi de bilinmiyorsa yazılmaz. Bu iki satır MSR ve MMIO değerlerinden düşük olanını gösterir. `pci.link_cap*` satırları, bağlantı noktasından yavaş bir aygıtı sınırlama saymaz.
+Değişen satırlar: `net.tcp_ecn` Accurate ECN olan çekirdekte 5'e kadar gider, ötekilerde sınır 2'dir. `cpu.rapl_pl1` ve `cpu.rapl_pl2` satırlarının üst sınırı donanım yazılımının `ppt_pl1_spl` / `ppt_pl2_sppt` aralığından gelir; aralık yoksa sınır, işlemcinin anma gücü (TDP) ile açılıştaki değerin büyüğüdür, ikisi de bilinmiyorsa yazılmaz. Bu iki satır MSR ve MMIO değerlerinden düşük olanını gösterir.
 
 ## 26 Aralık 2026 güncellemesi
 
@@ -756,7 +756,6 @@ kalibrasyondan çıkarılmaz. "Belge" = belge veya kaynak kod, "yayın" = yayım
 | `pci.aspm` | default | performance → gecikme +1, güç −2; powersave → gecikme −1, güç +1; powersupersave → gecikme −1, güç +2 | [belge](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/7/html/power_management_guide/aspm) |
 | `pci.aspm_links` | — | l1 → gecikme −1, güç +1, kararlılık −1; l1ss → gecikme −1, güç +2, kararlılık −1 | [belge](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/7/html/power_management_guide/aspm) |
 | `pci.aspm_nvme1`, `pci.aspm_nvme2`, `pci.aspm_network` | — | off → gecikme +1, güç −1; l1 → gecikme −1, güç +1; l1ss → gecikme −1, güç +2 | [belge](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/7/html/power_management_guide/aspm) |
-| `pci.link_cap1`, `pci.link_cap2`, `pci.link_cap3`, `pci.link_cap4` | 0 | 1 → işlem hacmi −1; 2 → işlem hacmi −2 | [belge](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/pci/pcie/bwctrl.c) |
 | `pm.mem_sleep` | — | deep → güç +1; s2idle → güç −1 | [belge](https://docs.kernel.org/admin-guide/pm/sleep-states.html) |
 | `pm.ec_no_wakeup` | 0 | 1 → güç +1 | [belge](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/acpi/ec.c) |
 | `pm.sync_on_suspend` | 1 | 0 → kararlılık −1 | [belge](https://docs.kernel.org/admin-guide/abi-testing.html) |

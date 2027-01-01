@@ -188,6 +188,10 @@ private:
         int candidate(int start, int stride) const;  // all-core descent
 
         int coreCandidate(int limit, Tuning tuning) const;
+        /// Per-core: the probe of `candidate` ended.
+        void report(int candidate, bool passed, bool refine);
+        /// `failed` or anything more negative crashed the machine: never try it again.
+        void guard(int failed);
     };
     Trial allCoreTrial(int value) const;
     Trial perCoreTrial(int core, int value) const;

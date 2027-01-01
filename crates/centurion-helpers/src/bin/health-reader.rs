@@ -68,81 +68,46 @@
 //!                               a device that can type or point. Closing stdin ends it. Needs the unlocked session.
 //!                               See centurion_helpers::testing_hotkeys.
 
-use serde_json::json;
+use centurion_helpers::{boothist, bootlogo, finish, health, health_diagnostics, health_nvme, ksnap, legion_wmi, pmtable, sleepdiag,
+                        testing_hotkeys, testing_knobs, testing_latency, testing_nvme_load, tools, tune, unlock, watchdog};
+use serde_json::{json, Value};
 
 fn main() {
     centurion_helpers::init();
-    let req = centurion_helpers::stream::read_request_line(4096).unwrap_or(serde_json::Value::Null);
-    if req["op"].as_str() == Some("ksnap") {
-        // Only the interactive grant applies to kernel snapshots.
-        let interactive = serde_json::Value::Null;
-        if let Some(reply) = centurion_helpers::unlock::refuse(&interactive) {
-            std::process::exit(centurion_helpers::finish(reply));
-        }
-        // A walk can end in a sysfs read that never returns (a device that stopped answering): kill the helper then.
-        centurion_helpers::watchdog(30);
-        let reply = centurion_helpers::ksnap::scan(&req);
-        let reply = centurion_helpers::unlock::refuse(&interactive).unwrap_or(reply);
-        std::process::exit(centurion_helpers::finish(reply));
+    let req = centurion_helpers::stream::read_request_line(4096).unwrap_or(Value::Null);
+    std::process::exit(finish(run(&req)));
+}
+
+/// One reply per operation. `watchdog`: kills the helper after that many seconds, for reads that may never return.
+fn run(req: &Value) -> Value {
+    match req["op"].as_str() {
+        Some("ksnap") => kernel_snapshot(req),
+        Some("debugfs_snapshot") => tune::refresh_debugfs_snapshot(),
+        Some("pcie_targets") => { watchdog(15); tools::pcie_targets() }
+        Some("pm_limits") => json!({"ok": true, "pm": pmtable::sample()}),
+        Some("testing_knobs") => { watchdog(50); testing_knobs::describe(req["section"].as_str().unwrap_or("")) }
+        Some("disk_latency") => { watchdog(45); testing_latency::run(req) }
+        Some("nvme_load") => { watchdog(225); testing_nvme_load::run(req) }
+        Some("hotkeys") => { watchdog(30); testing_hotkeys::run() }
+        Some("limit_sources") => { watchdog(25); testing_knobs::describe_limit_sources() }
+        Some("nvme_thermal") => { watchdog(105); health_nvme::thermal_report() }
+        Some("nvme_deep") => health_nvme::report(),
+        Some("diagnostics") => health_diagnostics::report(),
+        Some("boots") if req["summary_only"].as_bool() == Some(true) => boothist::load_summary(),
+        Some("boots") => boothist::load(),
+        Some("sleep_diag") => sleepdiag::run(std::path::Path::new("/")),
+        Some("battery_info") => legion_wmi::battery_info(),
+        Some("boot_logo") => bootlogo::status(),
+        _ => health::scan(req["since"].as_u64().unwrap_or(0)),
     }
-    if req["op"].as_str() == Some("debugfs_snapshot") {
-        std::process::exit(centurion_helpers::finish(centurion_helpers::tune::refresh_debugfs_snapshot()));
-    }
-    if req["op"].as_str() == Some("pcie_targets") {
-        centurion_helpers::watchdog(15);
-        std::process::exit(centurion_helpers::finish(centurion_helpers::tools::pcie_targets()));
-    }
-    if req["op"].as_str() == Some("pm_limits") {
-        std::process::exit(centurion_helpers::finish(json!({"ok": true, "pm": centurion_helpers::pmtable::sample()})));
-    }
-    if req["op"].as_str() == Some("testing_knobs") {
-        centurion_helpers::watchdog(50);
-        let section = req["section"].as_str().unwrap_or("");
-        std::process::exit(centurion_helpers::finish(centurion_helpers::testing_knobs::describe(section)));
-    }
-    if req["op"].as_str() == Some("disk_latency") {
-        centurion_helpers::watchdog(45);
-        std::process::exit(centurion_helpers::finish(centurion_helpers::testing_latency::run(&req)));
-    }
-    if req["op"].as_str() == Some("nvme_load") {
-        centurion_helpers::watchdog(225);
-        std::process::exit(centurion_helpers::finish(centurion_helpers::testing_nvme_load::run(&req)));
-    }
-    if req["op"].as_str() == Some("hotkeys") {
-        centurion_helpers::watchdog(30);
-        std::process::exit(centurion_helpers::finish(centurion_helpers::testing_hotkeys::run()));
-    }
-    if req["op"].as_str() == Some("limit_sources") {
-        centurion_helpers::watchdog(25);
-        std::process::exit(centurion_helpers::finish(centurion_helpers::testing_knobs::describe_limit_sources()));
-    }
-    if req["op"].as_str() == Some("nvme_thermal") {
-        centurion_helpers::watchdog(105);
-        std::process::exit(centurion_helpers::finish(centurion_helpers::health_nvme::thermal_report()));
-    }
-    if req["op"].as_str() == Some("nvme_deep") {
-        std::process::exit(centurion_helpers::finish(centurion_helpers::health_nvme::report()));
-    }
-    if req["op"].as_str() == Some("diagnostics") {
-        std::process::exit(centurion_helpers::finish(centurion_helpers::health_diagnostics::report()));
-    }
-    if req["op"].as_str() == Some("boots") {
-        let reply = if req["summary_only"].as_bool() == Some(true) {
-            centurion_helpers::boothist::load_summary()
-        } else {
-            centurion_helpers::boothist::load()
-        };
-        std::process::exit(centurion_helpers::finish(reply));
-    }
-    if req["op"].as_str() == Some("sleep_diag") {
-        std::process::exit(centurion_helpers::finish(centurion_helpers::sleepdiag::run(std::path::Path::new("/"))));
-    }
-    if req["op"].as_str() == Some("battery_info") {
-        std::process::exit(centurion_helpers::finish(centurion_helpers::legion_wmi::battery_info()));
-    }
-    if req["op"].as_str() == Some("boot_logo") {
-        std::process::exit(centurion_helpers::finish(centurion_helpers::bootlogo::status()));
-    }
-    let since = req["since"].as_u64().unwrap_or(0);
-    std::process::exit(centurion_helpers::finish(centurion_helpers::health::scan(since)));
+}
+
+fn kernel_snapshot(req: &Value) -> Value {
+    // Only the interactive grant applies to kernel snapshots.
+    let interactive = Value::Null;
+    if let Some(reply) = unlock::refuse(&interactive) { return reply; }
+    // A walk can end in a sysfs read that never returns (a device that stopped answering): kill the helper then.
+    watchdog(30);
+    let reply = ksnap::scan(req);
+    unlock::refuse(&interactive).unwrap_or(reply)
 }

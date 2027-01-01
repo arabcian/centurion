@@ -89,6 +89,21 @@ private:
 #ifdef CENTURION_HOME_TEST
     friend struct HealthTabTest;
 #endif
+    QWidget *buildRail();
+    QWidget *buildPageArea();
+    QTreeWidgetItem *addGroup(const QString &label, const QString &id);
+    void addPage(QTreeWidgetItem *group, QWidget *page, const QString &label, const QString &key);
+    void buildToolDirectory();
+    QWidget *buildToolCatalog();
+    QWidget *buildToolView();
+    void addSystemTools(QTreeWidgetItem *hardware);
+    void addShortcuts();
+    void connectNavigation();
+    void buildEvents(QWidget *monitor);
+    QWidget *buildUncleanBand();
+    QPushButton *backgroundRecordButton();
+    QWidget *buildSavedLogPanel();
+    void watchKernelLog();
     void scan();
     void drainKmsg();
     void onReply(const QJsonObject &r, bool viaRoot);

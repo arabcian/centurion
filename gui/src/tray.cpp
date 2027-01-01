@@ -41,12 +41,8 @@
 #include <QFileInfo>
 #include <QMenu>
 #include <QMessageBox>
-#include <QDesktopServices>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QVersionNumber>
 #include <QSettings>
 #include <QPainter>
 #include <QPixmap>
@@ -71,21 +67,26 @@ static QImage scenePicture(const QString &name, int badge = sceneicons::None) {
     return sceneicons::scene(studio.value("icon").toString(), sceneicons::color(studio), PICTURE_PX, badge);
 }
 
-/// Every common size is drawn from the vector instead of scaling one bitmap down (the tray asks for 22-24 px).
-static QIcon renderedIcon(const QByteArray &svg) {
+/// Every size is drawn from the vector instead of scaling one bitmap down.
+static QIcon rasterIcon(const QByteArray &svg, std::initializer_list<int> sizes) {
     QSvgRenderer r(svg);
     QIcon icon;
     if (!r.isValid()) return icon;
-    for (int s : {16, 22, 24, 32, 36, 44, 48, 64, 128, 256}) {
-        QPixmap pm(s, s);
+    for (int px : sizes) {
+        QPixmap pm(px, px);
         pm.fill(Qt::transparent);
         QPainter p(&pm);
         p.setRenderHint(QPainter::Antialiasing);
-        r.render(&p, QRectF(0, 0, s, s));
+        r.render(&p, QRectF(0, 0, px, px));
         p.end();
         icon.addPixmap(pm);
     }
     return icon;
+}
+
+/// Every common size (the tray asks for 22-24 px).
+static QIcon renderedIcon(const QByteArray &svg) {
+    return rasterIcon(svg, {16, 22, 24, 32, 36, 44, 48, 64, 128, 256});
 }
 
 /// The compiled-in SVG `name` in the colours of the theme. Start-up asks for the same icon several times
@@ -132,29 +133,51 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(trayIcon(), win), win_(win), menu_
     menu_->setObjectName(QStringLiteral("trayMenu"));  // main.cpp: SheetOnFirstWindow
     // Rebuilt on every open: profiles can change behind our back.
     connect(menu_, &QMenu::aboutToShow, this, &Tray::rebuild);
-    // Keyboard administrator rights enabled from this menu end one minute after the menu closes.
-    if (auto *access = win_->lightingAccess()) {
-        adminRelease_.setSingleShot(true);
-        adminRelease_.setInterval(60 * 1000);
-        connect(&adminRelease_, &QTimer::timeout, access, &LightingAccess::release);
-        followMenu(menu_);
-        if (auto *lt = win_->lighting()) {
-            connect(access, &LightingAccess::changed, this, &Tray::runLightSwitch);
-            connect(lt, &LightingTab::stateChanged, this, &Tray::runLightSwitch);
-            // The page shows it too, but nobody sees that behind a closed window.
-            connect(lt, &LightingTab::failed, this, [this, lt](const QString &msg) { if (!lt->isVisible()) notify(tr("Keyboard lighting"), msg); });
-        }
-        connect(access, &LightingAccess::changed, this, [this, access] {
-            if (!adminFromTray_ || access->pending()) return;
-            if (!access->granted()) {
-                adminFromTray_ = false;
-                adminRelease_.stop();
-            } else if (!menuOpen() && !(quick_ && quick_->isVisible())) {
-                adminRelease_.start();
-            }
-        });
-        connect(access, &LightingAccess::failed, this, [this](const QString &msg) { notify(tr("Keyboard lighting"), msg); });
+    watchLightingAccess();
+    watchAlertFiles();
+    setUpQuickPanel();
+    setUpMenu();
+    rebuild();
+    watchPages();
+
+    powerShown_ = pp::Watcher::instance().current().value_or(QString());
+    powerNotice_.setSingleShot(true);
+    powerNotice_.setInterval(POWER_SETTLE_MS);
+    connect(&powerNotice_, &QTimer::timeout, this, &Tray::notifyPowerMode);
+    connect(&pp::Watcher::instance(), &pp::Watcher::changed, this, &Tray::powerModeChanged);
+    watchScenes();
+
+    // An overdue cooling test: checked once, a few minutes after start-up (as the backup reminder's first check); nothing repeats.
+    QTimer::singleShot(COOLING_CHECK_MS, this, [this] { coolingReminder(); });
+}
+
+/// Keyboard administrator rights enabled from this menu end one minute after the menu closes.
+void Tray::watchLightingAccess() {
+    auto *access = win_->lightingAccess();
+    if (!access) return;
+    adminRelease_.setSingleShot(true);
+    adminRelease_.setInterval(60 * 1000);
+    connect(&adminRelease_, &QTimer::timeout, access, &LightingAccess::release);
+    followMenu(menu_);
+    if (auto *lt = win_->lighting()) {
+        connect(access, &LightingAccess::changed, this, &Tray::runLightSwitch);
+        connect(lt, &LightingTab::stateChanged, this, &Tray::runLightSwitch);
+        // The page shows it too, but nobody sees that behind a closed window.
+        connect(lt, &LightingTab::failed, this, [this, lt](const QString &msg) { if (!lt->isVisible()) notify(tr("Keyboard lighting"), msg); });
     }
+    connect(access, &LightingAccess::changed, this, [this, access] {
+        if (!adminFromTray_ || access->pending()) return;
+        if (!access->granted()) {
+            adminFromTray_ = false;
+            adminRelease_.stop();
+        } else if (!menuOpen() && !(quick_ && quick_->isVisible())) {
+            adminRelease_.start();
+        }
+    });
+    connect(access, &LightingAccess::failed, this, [this](const QString &msg) { notify(tr("Keyboard lighting"), msg); });
+}
+
+void Tray::watchAlertFiles() {
     // An alert left before this session started was not caused by it: do not replay it.
     if (const QFileInfo alert(CO_VERIFY_ALERT); alert.exists()) coVerifySeen_ = alert.lastModified().toMSecsSinceEpoch();
     // One operation can write the file more than once, and at login the window comes up first.
@@ -170,7 +193,10 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(trayIcon(), win), win_(win), menu_
     coVerifyPoll_.start();
     connect(&coVerifyWatch_, &QFileSystemWatcher::directoryChanged, this, &Tray::checkCoVerifyAlert);
     watchCoVerify();
-    // Left click: Quick Settings. Double or middle click: the window, as before.
+}
+
+/// Left click: Quick Settings. Double or middle click: the window, as before.
+void Tray::setUpQuickPanel() {
     quick_ = new QuickPanel(win_, [this] { return claimCooldown(); }, [this] { win_->reveal(); });
     connect(this, &QSystemTrayIcon::activated, this, [this](ActivationReason r) {
         if (r == Trigger) {
@@ -195,9 +221,10 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(trayIcon(), win), win_(win), menu_
             if (adminFromTray_ && access->granted() && !menuOpen()) adminRelease_.start();
         });
     }
-    setUpMenu();
-    rebuild();
+}
 
+/// What the pages and watchers of the window report while nobody looks at it.
+void Tray::watchPages() {
     // Hardware/driver faults found by the Health tab's background scan.
     connect(win_->health(), &HealthTab::alert, this, [this](const QString &category, const QString &severity, const QString &t, const QString &m) {
         gatedNotify(category, severity, t, m);
@@ -259,15 +286,11 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(trayIcon(), win), win_(win), menu_
     if (LidWatch *lw = win_->lid()) {
         connect(lw, &LidWatch::warm, this, [this](const QString &m) { gatedNotify(notifyprefs::HEAT, QString(), tr("Laptop awake with the lid closed"), m); });
     }
+}
 
-    powerShown_ = pp::Watcher::instance().current().value_or(QString());
-    powerNotice_.setSingleShot(true);
-    powerNotice_.setInterval(POWER_SETTLE_MS);
-    connect(&powerNotice_, &QTimer::timeout, this, &Tray::notifyPowerMode);
-    connect(&pp::Watcher::instance(), &pp::Watcher::changed, this, &Tray::powerModeChanged);
-
-    // Scene results reach the desktop even with the Scenes editor open.
-    // External game hooks report the terminal receipt, not just a name change.
+/// Scene results reach the desktop even with the Scenes editor open. External game hooks report the terminal receipt,
+/// not just a name change.
+void Tray::watchScenes() {
     SceneEngine *eng = win_->scenes();
     const auto appliedText = [](const QString &n) {
         const auto scene = scenes::load(n);
@@ -306,9 +329,6 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(trayIcon(), win), win_(win), menu_
     connect(eng, &SceneEngine::finished, this, [this](const QString &n, bool ok) {
         if (!n.isEmpty()) setToolTip(ok ? tr("Centurion — scene: %1").arg(n) : tr("Centurion — scene: %1 (partly applied)").arg(n));
     });
-
-    // An overdue cooling test: checked once, a few minutes after start-up (as the backup reminder's first check); nothing repeats.
-    QTimer::singleShot(COOLING_CHECK_MS, this, [this] { coolingReminder(); });
 }
 
 /// Plasma draws a menu it is given in its own style, and with Plasma's Qt integration a tray icon without a menu is not
@@ -639,17 +659,7 @@ static QIcon glyphIcon(const char *body, const char *color) {
     static QHash<QByteArray, QIcon> drawn;  // the menu is filled anew on every change
     QIcon &icon = drawn[svg];
     if (!icon.isNull()) return icon;
-    QSvgRenderer r(svg);
-    for (int px : {16, 22, 32, 44, 52}) {
-        QPixmap pm(px, px);
-        pm.fill(Qt::transparent);
-        QPainter p(&pm);
-        p.setRenderHint(QPainter::Antialiasing);
-        r.render(&p, QRectF(0, 0, px, px));
-        p.end();
-        icon.addPixmap(pm);
-    }
-    return icon;
+    return icon = rasterIcon(svg, {16, 22, 32, 44, 52});
 }
 
 /// An entry's picture: one quiet colour in Classic, the hue of its area in Experimental.
@@ -819,91 +829,54 @@ void Tray::addLightingMenu() {
                       [this] { win_->showTab(QStringLiteral("Lighting")); })->setProperty(TrayMenu::CLOSES, true);
 }
 
-/// Only when the user asks: one GET of the latest GitHub release, nothing sent but the request itself.
-[[maybe_unused]] static void checkForUpdates() {
-    static const QString releases = QStringLiteral("https://github.com/arabcian/centurion/releases");
-    auto *nam = new QNetworkAccessManager(qApp);
-    QNetworkRequest rq(QUrl(QStringLiteral("https://api.github.com/repos/arabcian/centurion/releases/latest")));
-    rq.setTransferTimeout(15000);
-    QNetworkReply *reply = nam->get(rq);
-    QObject::connect(reply, &QNetworkReply::finished, nam, [nam, reply] {
-        nam->deleteLater();
-        const QJsonObject o = QJsonDocument::fromJson(reply->readAll()).object();
-        const QString tag = o.value(QStringLiteral("tag_name")).toString();
-        QUrl page(o.value(QStringLiteral("html_url")).toString());
-        if (page.scheme() != QLatin1String("https") || page.host() != QLatin1String("github.com")) page = QUrl(releases);
-        const QVersionNumber latest = QVersionNumber::fromString(tag.startsWith(u'v') ? tag.mid(1) : tag);
-        const QVersionNumber current = QVersionNumber::fromString(QStringLiteral(CENTURION_VERSION));
-        if (reply->error() != QNetworkReply::NoError || latest.isNull()) {
-            QMessageBox::warning(nullptr, Tray::tr("Check for updates"),
-                                 Tray::tr("Could not read the latest release: %1").arg(reply->errorString()));
-        } else if (latest > current) {
-            if (QMessageBox::question(nullptr, Tray::tr("Check for updates"),
-                                      Tray::tr("Centurion %1 is available (installed: %2). Open the release page?")
-                                          .arg(latest.toString(), current.toString())) == QMessageBox::Yes)
-                QDesktopServices::openUrl(page);
-        } else {
-            QMessageBox::information(nullptr, Tray::tr("Check for updates"),
-                                     Tray::tr("Centurion %1 is the latest release.").arg(current.toString()));
-        }
-        reply->deleteLater();
-    });
-}
-
 /// Classic marks a saved entry with a tick. Beside a drawn icon it reads as the current choice.
 static QString savedName(const QString &name) { return theme::experimentalEnabled() ? name : presetstorage::label(name); }
 
-void Tray::rebuild() {
-    // clear() removes actions but leaves the submenu widgets parented to menu_.
-    qDeleteAll(menu_->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
-    menu_->clear();
-    menu_->setProperty(TrayMenu::VALUE, QVariant());
-
-    // Scenes: the whole machine in one click; the component menus below stay
-    // for one-off changes.
+/// Scenes: the whole machine in one click; the component menus below stay for one-off changes.
+void Tray::addSceneMenu() {
     SceneEngine *eng = win_->scenes();
     const QStringList sceneNames = scenes::names();
-    if (!sceneNames.isEmpty()) {
-        const QString active = eng->active().isEmpty() ? QString() : savedName(eng->active());
-        menu_->setProperty(TrayMenu::VALUE, active.isEmpty() ? tr("No active scene") : tr("Scene: %1").arg(active));
-        QMenu *sm = menu_->addMenu(sceneMenuIcon(), tr("Scene"));
-        sm->menuAction()->setProperty(TrayMenu::VALUE, active);
-        for (const QString &n : sceneNames) {
-            const auto studio = scenes::load(n).value_or(scenes::Scene{}).studio;
-            QAction *a = sm->addAction(sceneicons::sceneIcon(studio.value("icon").toString(), sceneicons::color(studio)),
-                                       savedName(n));
-            a->setCheckable(true);
-            a->setChecked(n == eng->active());
-            markCurrent(a);
-            connect(a, &QAction::triggered, this, [this, eng, n] {
-                if (!claimCooldown()) return;
-                // First: a scene that is refused answers inside apply(), and that answer must be the one that stays.
-                notify(tr("Scene: %1").arg(n), tr("Applying…"), {}, scenePicture(n, sceneicons::Busy), SCENE_TOPIC);
-                eng->apply(n, QStringLiteral("tray"));
-            });
-        }
-        sm->addSeparator();
-        QAction *au = sm->addAction(entryIcon(trayicons::SOURCE, "bell"), tr("Switch with power source"));
-        au->setCheckable(true);
-        const scenes::Auto cfg = eng->autoConfig();
-        au->setChecked(cfg.enabled);
-        au->setEnabled(!cfg.onAc.isEmpty() || !cfg.onBattery.isEmpty());
-        if (!au->isEnabled()) au->setToolTip(tr("Choose the AC / battery scenes in the Scenes tab first"));
-        connect(au, &QAction::toggled, this, [eng](bool on) {
-            scenes::Auto c = eng->autoConfig();
-            c.enabled = on;
-            eng->setAuto(c);
+    if (sceneNames.isEmpty()) return;
+    const QString active = eng->active().isEmpty() ? QString() : savedName(eng->active());
+    menu_->setProperty(TrayMenu::VALUE, active.isEmpty() ? tr("No active scene") : tr("Scene: %1").arg(active));
+    QMenu *sm = menu_->addMenu(sceneMenuIcon(), tr("Scene"));
+    sm->menuAction()->setProperty(TrayMenu::VALUE, active);
+    for (const QString &n : sceneNames) {
+        const auto studio = scenes::load(n).value_or(scenes::Scene{}).studio;
+        QAction *a = sm->addAction(sceneicons::sceneIcon(studio.value("icon").toString(), sceneicons::color(studio)),
+                                   savedName(n));
+        a->setCheckable(true);
+        a->setChecked(n == eng->active());
+        markCurrent(a);
+        connect(a, &QAction::triggered, this, [this, eng, n] {
+            if (!claimCooldown()) return;
+            // First: a scene that is refused answers inside apply(), and that answer must be the one that stays.
+            notify(tr("Scene: %1").arg(n), tr("Applying…"), {}, scenePicture(n, sceneicons::Busy), SCENE_TOPIC);
+            eng->apply(n, QStringLiteral("tray"));
         });
-        QAction *pa = sm->addAction(entryIcon(trayicons::PAUSE, "wrench"), tr("Pause scenes"));
-        pa->setCheckable(true);
-        pa->setChecked(eng->paused());
-        pa->setToolTip(tr("No automatic scene changes (power source, login, game) until unchecked"));
-        connect(pa, &QAction::toggled, this, [eng](bool on) { eng->setPaused(on); });
-        sm->setEnabled(!eng->busy() && !privileged::coSearchActive());
-        menu_->addSeparator();
     }
+    sm->addSeparator();
+    QAction *au = sm->addAction(entryIcon(trayicons::SOURCE, "bell"), tr("Switch with power source"));
+    au->setCheckable(true);
+    const scenes::Auto cfg = eng->autoConfig();
+    au->setChecked(cfg.enabled);
+    au->setEnabled(!cfg.onAc.isEmpty() || !cfg.onBattery.isEmpty());
+    if (!au->isEnabled()) au->setToolTip(tr("Choose the AC / battery scenes in the Scenes tab first"));
+    connect(au, &QAction::toggled, this, [eng](bool on) {
+        scenes::Auto c = eng->autoConfig();
+        c.enabled = on;
+        eng->setAuto(c);
+    });
+    QAction *pa = sm->addAction(entryIcon(trayicons::PAUSE, "wrench"), tr("Pause scenes"));
+    pa->setCheckable(true);
+    pa->setChecked(eng->paused());
+    pa->setToolTip(tr("No automatic scene changes (power source, login, game) until unchecked"));
+    connect(pa, &QAction::toggled, this, [eng](bool on) { eng->setPaused(on); });
+    sm->setEnabled(!eng->busy() && !privileged::coSearchActive());
+    menu_->addSeparator();
+}
 
-    // Power profile
+void Tray::addPowerMenu() {
     QMenu *pm = menu_->addMenu(areaIcon(glyph::POWER, theme::ACCENT, "bell"), tr("Power Profile"));
     pm->setEnabled(!privileged::coSearchActive());
     HomeTab *home = win_->home();
@@ -921,22 +894,29 @@ void Tray::rebuild() {
             home->applyProfile(name);  // async; Home emits profileChanged → Firmware tab relocks
         });
     }
+}
 
-    // Ryzen (AMD only — the window has no Ryzen tab on Intel)
-    if (RyzenTab *ryzen = win_->ryzen()) {
-    QMenu *rm = menu_->addMenu(curveIcon(glyph::CPU, "Ryzen Curve", "wrench"), tr("CPU Curve"));
-    rm->setEnabled(!privileged::coSearchActive());
-    const QStringList rnames = ryzen->savedProfileNames();
-    if (rnames.isEmpty()) disabledEntry(rm, tr("(no saved profiles)"));
-    for (const QString &n : rnames)
-        connect(rm->addAction(entryIcon(trayicons::CURVE, "wrench"), savedName(n)), &QAction::triggered, this, [this, n] {
+/// The saved profiles of the CPU page this machine has.
+void Tray::addCpuProfiles(QMenu *menu, const QStringList &names, const char *area, const QString &title) {
+    if (names.isEmpty()) disabledEntry(menu, tr("(no saved profiles)"));
+    for (const QString &n : names)
+        connect(menu->addAction(entryIcon(trayicons::CURVE, area), savedName(n)), &QAction::triggered, this, [this, title, n] {
             // Straight from the profile file, like a scene: loading it into the tab first replaced
             // unsaved values in the editor and could open a modal box behind the hidden window.
             if (!claimCooldown()) return;
-            win_->scenes()->applyCpuProfile(n, false, [this, n](bool ok, const QString &m) {
-                notify(tr("CPU Curve"), ok ? tr("Profile '%1' applied.").arg(n) : tr("Profile '%1': %2").arg(n, m));
+            win_->scenes()->applyCpuProfile(n, false, [this, title, n](bool ok, const QString &m) {
+                notify(title, ok ? tr("Profile '%1' applied.").arg(n) : tr("Profile '%1': %2").arg(n, m));
             });
         });
+}
+
+/// AMD only: the window has no Ryzen tab on Intel.
+void Tray::addCpuCurveMenu() {
+    RyzenTab *ryzen = win_->ryzen();
+    if (!ryzen) return;
+    QMenu *rm = menu_->addMenu(curveIcon(glyph::CPU, "Ryzen Curve", "wrench"), tr("CPU Curve"));
+    rm->setEnabled(!privileged::coSearchActive());
+    addCpuProfiles(rm, ryzen->savedProfileNames(), "wrench", tr("CPU Curve"));
     rm->addSeparator();
     connect(rm->addAction(glyphIcon(glyph::RESET, theme::WARN), tr("Reset curve")), &QAction::triggered, this, [this, ryzen] {
         if (privileged::coSearchActive()) { notify(tr("CPU Curve"), privileged::coSearchUnavailable()); return; }
@@ -945,31 +925,26 @@ void Tray::rebuild() {
         ryzen->applyReset();
         notify(tr("CPU Curve"), tr("Resetting Curve Optimizer (coall=0)…"));
     });
-    }
+}
 
-    // Intel undervolt (Intel only)
-    if (IntelTab *intel = win_->intel()) {
-        QMenu *im = menu_->addMenu(areaIcon(glyph::CPU, theme::INFO, "lens"), tr("CPU Undervolt (Intel)"));
-        const QStringList inames = intel->savedProfileNames();
-        if (inames.isEmpty()) disabledEntry(im, tr("(no saved profiles)"));
-        for (const QString &n : inames)
-            connect(im->addAction(entryIcon(trayicons::CURVE, "lens"), savedName(n)), &QAction::triggered, this, [this, n] {
-                if (!claimCooldown()) return;
-                win_->scenes()->applyCpuProfile(n, false, [this, n](bool ok, const QString &m) {
-                    notify(tr("CPU undervolt"), ok ? tr("Profile '%1' applied.").arg(n) : tr("Profile '%1': %2").arg(n, m));
-                });
-            });
-        im->addSeparator();
-        connect(im->addAction(glyphIcon(glyph::RESET, theme::WARN), tr("Reset voltages")), &QAction::triggered, this, [this, intel] {
-            if (intel->operationActive()) { notify(tr("CPU undervolt"), tr("Still applying the previous change — try again in a moment.")); return; }
-            if (!claimCooldown()) return;
-            intel->applyReset();
-            notify(tr("CPU undervolt"), tr("Putting voltage offsets and the other changed CPU settings back to stock…"));
-        });
-    }
+/// Intel only.
+void Tray::addUndervoltMenu() {
+    IntelTab *intel = win_->intel();
+    if (!intel) return;
+    QMenu *im = menu_->addMenu(areaIcon(glyph::CPU, theme::INFO, "lens"), tr("CPU Undervolt (Intel)"));
+    addCpuProfiles(im, intel->savedProfileNames(), "lens", tr("CPU undervolt"));
+    im->addSeparator();
+    connect(im->addAction(glyphIcon(glyph::RESET, theme::WARN), tr("Reset voltages")), &QAction::triggered, this, [this, intel] {
+        if (intel->operationActive()) { notify(tr("CPU undervolt"), tr("Still applying the previous change — try again in a moment.")); return; }
+        if (!claimCooldown()) return;
+        intel->applyReset();
+        notify(tr("CPU undervolt"), tr("Putting voltage offsets and the other changed CPU settings back to stock…"));
+    });
+}
 
-    // NVIDIA
-    if (NvidiaTab *nv = win_->nvidia()) {  // no NVIDIA GPU → no menu
+void Tray::addGpuCurveMenu() {
+    NvidiaTab *nv = win_->nvidia();
+    if (!nv) return;  // no NVIDIA GPU → no menu
     QMenu *nm = menu_->addMenu(curveIcon(glyph::GPU, "NVIDIA Curve", "card"), tr("GPU Curve"));
     const QStringList nnames = nv->profileNames();
     const QString def = nv->defaultProfileName();
@@ -987,9 +962,9 @@ void Tray::rebuild() {
         });
     });
     nm->setEnabled(!nv->busy());  // greyed while an NVIDIA helper call is in flight
-    }
+}
 
-    // Optimizations
+void Tray::addOptimizationsMenu() {
     QMenu *om = menu_->addMenu(areaIcon(glyph::TUNE, theme::FG_DIM, "disk"), tr("Optimizations"));
     OptimizeTab *opt = win_->optimize();
     const QString game = opt->gamePreset();
@@ -1024,80 +999,83 @@ void Tray::rebuild() {
         notify(tr("Optimizations"), tr("Restoring original values…"));
     });
     om->setEnabled(!opt->busy());
+}
 
-    addLightingMenu();
-
-    // Fans: all to max / Auto, or one fan at a fixed RPM (multiples of 100).
+/// Fans: all to max / Auto, or one fan at a fixed RPM (multiples of 100).
+void Tray::addFanMenu() {
+    HomeTab *home = win_->home();
     const QList<HomeTab::FanInfo> fans = home->fanInfo(true);
-    if (!fans.isEmpty()) {
-        QMenu *fm = menu_->addMenu(areaIcon(glyph::FAN, theme::FG_DIM, "checklist"), tr("Fans"));
-        const bool maxMode = home->fansMaxMode();
-        fm->menuAction()->setProperty(TrayMenu::VALUE, maxMode ? tr("Max") : std::any_of(fans.begin(), fans.end(), [](const auto &f) { return f.target > 0; })
-                                                                              ? QString() : std::any_of(fans.begin(), fans.end(), [](const auto &f) { return f.target < 0; }) ? tr("Unknown") : tr("Auto"));
-        // A speed of the user's own needs the unlock PIN, and closing the window locks it. Auto always works.
-        const bool unlocked = unlock::Manager::instance().unlocked();
-        if (!unlocked) {
-            QAction *locked = fm->addAction(sessionLockIcon(false), tr("Unlock in the window to set speeds"), this, [this] { win_->showTab(QStringLiteral("Home")); });
-            locked->setProperty(TrayMenu::CLOSES, true);
-        }
-        QAction *mx = fm->addAction(entryIcon(trayicons::gauge(1), "temp"), tr("Max all fans"));
-        mx->setCheckable(true);
-        mx->setChecked(maxMode);
-        mx->setEnabled(maxMode || (unlocked && !home->fanRecoveryPending() && std::all_of(fans.begin(), fans.end(), [](const auto &f) { return f.max > 0; })));
-        connect(mx, &QAction::triggered, this, [this, home, maxMode] {
-            if (!claimCooldown()) return;
-            if (maxMode) { home->setAllFansAuto(); notify(tr("Fans"), tr("All fans back to Auto…")); }
-            else if (home->setAllFansMax()) notify(tr("Fans"), tr("Maximum fan speed requested…"));
-        });
-        connect(fm->addAction(glyphIcon(glyph::RESET, theme::INFO), tr("All fans to Auto")), &QAction::triggered, this, [this, home] {
-            if (!claimCooldown()) return;
-            home->setAllFansAuto();
-            notify(tr("Fans"), tr("All fans back to Auto…"));
-        });
-        fm->addSeparator();
-        for (const HomeTab::FanInfo &f : fans) {
-            const QString cur = f.target < 0 ? tr("Unknown") : f.target > 0 ? tr("%1 RPM").arg(f.target) : tr("Auto");
-            QMenu *sub = fm->addMenu(entryIcon(glyph::FAN, "checklist"), f.name + "  (" + cur + ")");
-            const int top = std::max(0, f.max);
-            auto add = [this, home, sub, f, top, unlocked](const QString &text, int rpm) {
-                QAction *a = sub->addAction(rpm > 0 ? entryIcon(trayicons::gauge(double(rpm) / top), "checklist") : entryIcon(glyph::RESET, QColor(QLatin1String(theme::INFO))), text);
-                a->setCheckable(true);
-                a->setChecked(f.target == rpm);
-                a->setEnabled(rpm == 0 || (unlocked && !home->fanRecoveryPending() && top > 0));
-                const QString key = f.key, name = f.name;
-                connect(a, &QAction::triggered, this, [this, home, key, name, rpm] {
-                    if (!claimCooldown()) return;
-                    home->setFanTarget(key, rpm);
-                    notify(tr("Fans"), rpm > 0 ? tr("%1: %2 RPM requested").arg(name).arg(rpm) : tr("%1: Auto requested").arg(name));
-                });
-            };
-            add(tr("Auto"), 0);
-            sub->addSeparator();
-            const int start = std::max(100, (f.min + 99) / 100 * 100);
-            // About ten steps, so the menu fits a small screen; Overview takes any speed. The one that is set is always among them.
-            const int step = std::max(100, ((top - start) / 10 + 99) / 100 * 100);
-            QList<int> speeds;
-            for (int r = start; r < top; r += step) speeds.append(r);
-            if (f.target > 0 && f.target < top && !speeds.contains(f.target)) speeds.insert(std::lower_bound(speeds.begin(), speeds.end(), f.target), f.target);
-            for (int r : std::as_const(speeds)) add(tr("%1 RPM").arg(r), r);
-            if (top > 0) add(top % 100 ? tr("%1 RPM (max)").arg(top) : tr("%1 RPM").arg(top), top);
-        }
-        fm->setEnabled(!home->fanBusy());
+    if (fans.isEmpty()) return;
+    QMenu *fm = menu_->addMenu(areaIcon(glyph::FAN, theme::FG_DIM, "checklist"), tr("Fans"));
+    const bool maxMode = home->fansMaxMode();
+    fm->menuAction()->setProperty(TrayMenu::VALUE, maxMode ? tr("Max") : std::any_of(fans.begin(), fans.end(), [](const auto &f) { return f.target > 0; })
+                                                                          ? QString() : std::any_of(fans.begin(), fans.end(), [](const auto &f) { return f.target < 0; }) ? tr("Unknown") : tr("Auto"));
+    // A speed of the user's own needs the unlock PIN, and closing the window locks it. Auto always works.
+    const bool unlocked = unlock::Manager::instance().unlocked();
+    if (!unlocked) {
+        QAction *locked = fm->addAction(sessionLockIcon(false), tr("Unlock in the window to set speeds"), this, [this] { win_->showTab(QStringLiteral("Home")); });
+        locked->setProperty(TrayMenu::CLOSES, true);
     }
-
-    // Health: the worst Overview level, one click away. Shown only once the Overview has a reading.
-    if (const int worst = win_->health()->worstLevel(); worst >= 0) {
-        const char *color = worst >= 2 ? theme::DANGER : worst == 1 ? theme::WARN : theme::OK;
-        const QString text = worst >= 2 ? tr("Health: problem found") : worst == 1 ? tr("Health: needs a look") : tr("Health: all clear");
-        QAction *health = menu_->addAction(glyphIcon(glyph::HEALTH, color), text);
-        health->setProperty(TrayMenu::CLOSES, true);
-        connect(health, &QAction::triggered, this, [this] {
-            win_->showTab(QStringLiteral("Health"));
-        });
+    QAction *mx = fm->addAction(entryIcon(trayicons::gauge(1), "temp"), tr("Max all fans"));
+    mx->setCheckable(true);
+    mx->setChecked(maxMode);
+    mx->setEnabled(maxMode || (unlocked && !home->fanRecoveryPending() && std::all_of(fans.begin(), fans.end(), [](const auto &f) { return f.max > 0; })));
+    connect(mx, &QAction::triggered, this, [this, home, maxMode] {
+        if (!claimCooldown()) return;
+        if (maxMode) { home->setAllFansAuto(); notify(tr("Fans"), tr("All fans back to Auto…")); }
+        else if (home->setAllFansMax()) notify(tr("Fans"), tr("Maximum fan speed requested…"));
+    });
+    connect(fm->addAction(glyphIcon(glyph::RESET, theme::INFO), tr("All fans to Auto")), &QAction::triggered, this, [this, home] {
+        if (!claimCooldown()) return;
+        home->setAllFansAuto();
+        notify(tr("Fans"), tr("All fans back to Auto…"));
+    });
+    fm->addSeparator();
+    for (const HomeTab::FanInfo &f : fans) {
+        const QString cur = f.target < 0 ? tr("Unknown") : f.target > 0 ? tr("%1 RPM").arg(f.target) : tr("Auto");
+        QMenu *sub = fm->addMenu(entryIcon(glyph::FAN, "checklist"), f.name + "  (" + cur + ")");
+        const int top = std::max(0, f.max);
+        auto add = [this, home, sub, f, top, unlocked](const QString &text, int rpm) {
+            QAction *a = sub->addAction(rpm > 0 ? entryIcon(trayicons::gauge(double(rpm) / top), "checklist") : entryIcon(glyph::RESET, QColor(QLatin1String(theme::INFO))), text);
+            a->setCheckable(true);
+            a->setChecked(f.target == rpm);
+            a->setEnabled(rpm == 0 || (unlocked && !home->fanRecoveryPending() && top > 0));
+            const QString key = f.key, name = f.name;
+            connect(a, &QAction::triggered, this, [this, home, key, name, rpm] {
+                if (!claimCooldown()) return;
+                home->setFanTarget(key, rpm);
+                notify(tr("Fans"), rpm > 0 ? tr("%1: %2 RPM requested").arg(name).arg(rpm) : tr("%1: Auto requested").arg(name));
+            });
+        };
+        add(tr("Auto"), 0);
+        sub->addSeparator();
+        const int start = std::max(100, (f.min + 99) / 100 * 100);
+        // About ten steps, so the menu fits a small screen; Overview takes any speed. The one that is set is always among them.
+        const int step = std::max(100, ((top - start) / 10 + 99) / 100 * 100);
+        QList<int> speeds;
+        for (int r = start; r < top; r += step) speeds.append(r);
+        if (f.target > 0 && f.target < top && !speeds.contains(f.target)) speeds.insert(std::lower_bound(speeds.begin(), speeds.end(), f.target), f.target);
+        for (int r : std::as_const(speeds)) add(tr("%1 RPM").arg(r), r);
+        if (top > 0) add(top % 100 ? tr("%1 RPM (max)").arg(top) : tr("%1 RPM").arg(top), top);
     }
+    fm->setEnabled(!home->fanBusy());
+}
 
-    menu_->addSeparator();
-    // "Check for updates…" (checkForUpdates) is hidden for now; safe mode takes its place, in red.
+/// Health: the worst Overview level, one click away. Shown only once the Overview has a reading.
+void Tray::addHealthEntry() {
+    const int worst = win_->health()->worstLevel();
+    if (worst < 0) return;
+    const char *color = worst >= 2 ? theme::DANGER : worst == 1 ? theme::WARN : theme::OK;
+    const QString text = worst >= 2 ? tr("Health: problem found") : worst == 1 ? tr("Health: needs a look") : tr("Health: all clear");
+    QAction *health = menu_->addAction(glyphIcon(glyph::HEALTH, color), text);
+    health->setProperty(TrayMenu::CLOSES, true);
+    connect(health, &QAction::triggered, this, [this] {
+        win_->showTab(QStringLiteral("Health"));
+    });
+}
+
+/// Safe mode, and the window itself.
+void Tray::addWindowEntries() {
     QAction *safe = menu_->addAction(glyphIcon(glyph::SAFE, theme::DANGER), tr("Emergency safe mode…"));
     safe->setProperty(TrayMenu::CLOSES, true);
     connect(safe, &QAction::triggered, this, [this] {
@@ -1120,4 +1098,23 @@ void Tray::rebuild() {
         hide();
         qApp->quit();
     });
+}
+
+void Tray::rebuild() {
+    // clear() removes actions but leaves the submenu widgets parented to menu_.
+    qDeleteAll(menu_->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
+    menu_->clear();
+    menu_->setProperty(TrayMenu::VALUE, QVariant());
+
+    addSceneMenu();
+    addPowerMenu();
+    addCpuCurveMenu();
+    addUndervoltMenu();
+    addGpuCurveMenu();
+    addOptimizationsMenu();
+    addLightingMenu();
+    addFanMenu();
+    addHealthEntry();
+    menu_->addSeparator();
+    addWindowEntries();
 }

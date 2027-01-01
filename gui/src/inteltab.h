@@ -13,6 +13,8 @@ namespace onscreen { class PollPause; }
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QGridLayout;
+class QGroupBox;
 class QLabel;
 class QPlainTextEdit;
 class QPushButton;
@@ -59,6 +61,27 @@ private:
     void applySelected();
     void readStatus();
     void showStatus(const QJsonObject &s);
+    QGroupBox *buildProfileBox();
+    QGroupBox *buildGlobalBox();
+    QLayout *buildMonitorRow();
+    QGroupBox *buildVoltageBox();
+    QGroupBox *buildExtrasBox();
+    QGroupBox *buildReasonsBox();
+    void logToCsv(bool on);
+    QGroupBox *buildLimitsBox();
+    void addCurrentAndTurboRows(QGridLayout *lg, int &r);
+    void addPowerRows(QGridLayout *lg, int &r);
+    void addFrequencyRows(QGridLayout *lg, int &r);
+    QGroupBox *buildDaemonBox();
+    QGroupBox *buildActionsBox();
+    QGroupBox *buildLogBox();
+    void renderVoltages(const QJsonObject &s);
+    void renderIccMax(const QJsonObject &s);
+    void renderTemperature(const QJsonObject &s);
+    void renderTurbo(const QJsonObject &s);
+    void renderFrequency(const QJsonObject &s);
+    void renderPower(const QJsonObject &s);
+    void renderPlatform(const QJsonObject &s);
     void renderStatus();  // status_ on the controls: ranges, live values, and no tick for what this CPU refuses
     void domainOverview();
     QJsonObject voltageSnapshot_;

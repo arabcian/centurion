@@ -89,5 +89,5 @@ jobs:
           find artifacts -type f -exec mv -t files {} +
           (cd files && sha256sum -- * > ../SHA256SUMS && mv ../SHA256SUMS .)
           gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease \
-            --title "Centurion ${GITHUB_REF_NAME#v} (test sürümü)" \
+            --title "Centurion ${GITHUB_REF_NAME#v} (beta)" \
             --notes-file "docs/releases/$GITHUB_REF_NAME.md" files/*
