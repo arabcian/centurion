@@ -30,11 +30,10 @@ namespace onscreen { class PollPause; }
 #include "blocklistsubs.h"
 #include "traffic.h"
 #include "wifiage.h"
-#include "wifichannels.h"
 
-namespace pageparts { class Facts; }
 class FirewallTab;
 class LookupTab;
+class WifiTab;
 class QCheckBox;
 class QLabel;
 class QLineEdit;
@@ -61,6 +60,13 @@ protected:
 
 private:
     onscreen::PollPause *pause_ = nullptr;
+    // The tabs, built in this order by the constructor.
+    QWidget *connectionsTab();
+    QWidget *blockedTab();
+    QWidget *logTab();
+    QWidget *rulesTab();
+    QWidget *trafficTab();
+    QWidget *portsTab();
     void runUser(const QJsonObject &req, std::function<void(const QJsonObject &)> cb, int timeoutMs = 10000);
     void runRoot(const QJsonObject &req, bool isStatus = true);
     void applyStatus(const QJsonObject &s);
@@ -78,16 +84,6 @@ private:
     void connDetails(const QString &ip, int pid, const QString &exe, qint64 uid, const QString &state, const QJsonObject &identity = {});
     void whois(const QString &ip, std::function<void(const QJsonObject &)> cb);
     void addIpActions(QMenu &m, const QString &ip);
-    void refreshWifi();
-    void resetWifiAdapterView();
-    void applyWifi(const QJsonObject &w);
-    void refreshWifiHw();
-    void applyWifiHw(const QJsonObject &h);
-    void refreshWifiNets();
-    void applyWifiNets(const QJsonObject &n);
-    void rescanWifi();
-    /// A Wi-Fi request for the adapter picked in the list (empty: the helper takes the first).
-    QJsonObject wifiReq(const char *op) const;
     void subscriptions();
     /// Locked: only the unlock prompt is shown and nothing is read or polled. Unlocked: the page works as usual.
     void applyLock();
@@ -118,30 +114,7 @@ private:
     QCheckBox *guard_, *lan_, *logConns_, *accounting_, *listening_;
     QTabWidget *tabs_;
     QStackedLayout *stack_ = nullptr;
-    void setWifiText(const QString &lines);
-    void setWifiHardware(const QString &lines);
-    pageparts::Facts *wifiFacts_ = nullptr, *wifiHwFacts_ = nullptr;  // Experimental: the same lines as tables
-    QLabel *wifiText_;                        // Wi-Fi tab: link and station counters
-    class QComboBox *wifiIface_ = nullptr;    // adapter picker, shown only when there are several
-    QLabel *wifiIfaceLabel_ = nullptr, *wifiHw_ = nullptr, *wifiNetInfo_ = nullptr;
-    QTabWidget *wifiPages_ = nullptr;         // Connection / Hardware / Nearby networks
-    QTreeWidget *wifiNets_ = nullptr;
-    quint64 wifiAdapterRevision_ = 0, wifiHardwareRevision_ = 0;
-    quint64 wifiScanRevision_ = 0;
-    bool wifiStatusBusy_ = false, wifiRescanBusy_ = false, wifiCanRescan_ = false;
-    QString wifiLinkStamp_;
-    QJsonObject wifiScanSnapshot_;
-    QDateTime wifiScanReceived_;
-    std::optional<wifiage::Tick> wifiScanTick_;
-    // Experimental Channel View: what the last read came to, and the open window that wants to know.
-    wifichannels::Scan::State wifiScanState_ = wifichannels::Scan::Reading;
-    QString wifiScanError_;
-    bool wifiScanAwaited_ = false;            // a rescan was asked for and its results were not read yet
-    std::function<void()> wifiScanChanged_;
-    wifichannels::Scan wifiChannels() const;
-    void showWifiChannels();
-    void tellWifiChannels() { if (wifiScanChanged_) wifiScanChanged_(); }
-    class QPushButton *wifiRescan_ = nullptr;
+    WifiTab *wifi_;
     QTimer *wifiTimer_;
     int wifiTab_ = -1;
     QPointer<QListWidget> subList_;           // open Subscriptions window

@@ -954,7 +954,7 @@ mod review_ada3751 {
     }
 }
 
-// DMI fixture matrix for the LLT model catalog (docs/LLT_MODEL_HANDOFF_TR.md, P0/P1).
+// DMI fixture matrix for the LLT model catalog (LLT_MODEL_HANDOFF_TR.md in docs/archive.tar.xz, P0/P1).
 #[cfg(test)]
 mod llt_handoff_tests {
     use super::*;

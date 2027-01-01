@@ -1,4 +1,5 @@
 #include "theme.h"
+#include "guisettings.h"
 #include "palettecontrast.h"
 #include "dither.h"
 #include "dials.h"
@@ -213,7 +214,7 @@ Typography g_typography;
 QString g_numericFamily;
 std::function<bool()> g_restartGuard;
 QSettings settings() {
-    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    return guisettings::open();
 }
 
 bool plasmaSession() {
@@ -633,7 +634,7 @@ bool readableOn(const Rgb &surface) {
 }
 QString displayFamily() { return g_displayFamily; }
 QString brandFamily() { return g_brandFamily; }
-QColor backdropTop() { return QColor(lightTheme() ? mix(token(BG0), token(WELL), 0.35) : mix(token(BG0), token(WELL), 0.35)); }
+QColor backdropTop() { return QColor(mix(token(BG0), token(WELL), 0.35)); }
 QColor backdropBottom() { return QColor(mix(token(BG0), token(lightTheme() ? BG2 : WELL), lightTheme() ? 0.35 : 0.95)); }
 int ground() { return (backdropTop().green() + backdropBottom().green()) / 2; }
 Glass glass() {

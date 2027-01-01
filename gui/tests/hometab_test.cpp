@@ -1,5 +1,6 @@
 #include "historybarrier.h"
 #include "../src/firstrunwizard.h"
+#include "../src/guisettings.h"
 #include "../src/mainwindow.h"
 #include "../src/refreshrate.h"
 #include "../src/healthtab.h"
@@ -24,6 +25,7 @@
 #include <QHelpEvent>
 #include "../src/scenes.h"
 #include "../src/smartpage.h"
+#include "../src/sysadmin.h"
 #include "../src/overviewpage.h"
 #include "../src/userhelper.h"
 #include <QDialog>
@@ -68,6 +70,7 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QMenu>
+#include <QShortcut>
 #include <QSemaphore>
 #include <QDoubleSpinBox>
 #include <QTemporaryDir>
@@ -77,6 +80,7 @@
 #include <atomic>
 #include <cstdio>
 #include <QScopeGuard>
+#include <functional>
 #include <utility>
 
 namespace pp { extern QString testClassDir; }
@@ -210,7 +214,15 @@ static void overviewTest() {
     };
     int helpers = 0;
     userhelper::Callback reply;
+    // The folders chosen on the Backup page, which keeps them in the group "backup".
+    {
+        QSettings st(guisettings::file(), QSettings::IniFormat);
+        st.beginGroup(QStringLiteral("backup"));
+        st.setValue(QStringLiteral("config_dir"), QStringLiteral("/mnt/chosen/config"));
+        st.setValue(QStringLiteral("system_dir"), QStringLiteral("/mnt/chosen/system"));
+    }
     testOverviewHelper = [&](QJsonObject req, userhelper::Callback cb) {
+        CHECK(req["backup_dirs"].toArray() == QJsonArray({"/mnt/chosen/config", "/mnt/chosen/system"}));
         CHECK(QThread::currentThread() == page.thread());
         CHECK(req["battery"] == true && req["dgpu"] == false && req["op"] == "overview");
         CHECK(!reply);
@@ -2684,6 +2696,142 @@ static void setupWizardTest() {
     QThreadPool::globalInstance()->waitForDone();
 }
 
+// Back and forward beside the key that applies: through what was open on the page and to the page before it. A waiting change stays.
+static void optimizeHistoryTest() {
+    QTemporaryDir root;
+    CHECK(root.isValid());
+    for (const char *var : {"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR"})
+        CHECK(qputenv(var, root.path().toUtf8()));
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root.path());
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, root.path());
+    qputenv("CENTURION_PGO_TRAIN", "1");
+    qputenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent-centurion-history");
+    sysinfo::testPower = root.path();
+    testCharge = [] { return QString(); };
+    testFirmware = [] { return QHash<QString, int>(); };
+    testHistoryReader = [] { return std::optional<QJsonObject>{}; };
+    testOverviewGpu = [] { return false; };
+    testOverviewHelper = [](const QJsonObject &, const userhelper::Callback &) {};
+    if (qgetenv("CENTURION_UI") == "classic") theme::offerClassicLayout();
+    theme::load();
+    theme::apply(*qApp);
+    QFile f(root.filePath(QStringLiteral("describe.json")));
+    CHECK(f.open(QIODevice::WriteOnly));
+    f.write(R"({"ok":true,"state":{},"boot":{},"tunables":[
+        {"key":"cpu.governor","group":"CPU","home":"","label":"Governor","kind":"choice","available":true,"current":"powersave",
+         "options":[{"value":"powersave","label":"powersave"},{"value":"performance","label":"performance"}]},
+        {"key":"vm.swappiness","group":"Memory","home":"","label":"Swappiness","kind":"int","available":true,"current":"60","min":0,"max":200}]})");
+    f.close();
+    qputenv("CENTURION_TUNE_FAKE", f.fileName().toLocal8Bit());
+    CHECK(QDir().mkpath(OptimizeTab::presetsDir()));
+    for (const char *name : {"Mine", "Other"}) {
+        QFile preset(OptimizeTab::presetsDir() + QStringLiteral("/%1.json").arg(QLatin1String(name)));
+        CHECK(preset.open(QIODevice::WriteOnly));
+        preset.write(R"({"values":{"vm.swappiness":35}})");
+    }
+    MainWindow win;
+    win.resize(1700, 900);
+    win.show();
+    OptimizeTab *tab = win.optimize();
+    QTabWidget *tabs = nullptr;
+    for (auto *candidate : win.findChildren<QTabWidget *>()) if (candidate->indexOf(tab) >= 0) tabs = candidate;
+    CHECK(tabs);
+    const auto settle = [] { for (int i = 0; i < 8; ++i) QCoreApplication::processEvents(QEventLoop::AllEvents, 20); };
+    const auto arrow = [&](const char *says) {
+        QPushButton *found = nullptr;
+        for (auto *b : tab->findChildren<QPushButton *>()) if (b->toolTip().startsWith(QLatin1String(says))) { CHECK(!found); found = b; }
+        CHECK(found);
+        return found;
+    };
+    settle();
+    tabs->setCurrentIndex(0);
+    settle();
+    auto *back = arrow("Back to the page"), *forward = arrow("Forward again");
+    tabs->setCurrentWidget(tab);
+    QElapsedTimer waited;
+    waited.start();
+    while (tab->place().isEmpty() && waited.elapsed() < 3000) settle();
+    settle();
+    const QJsonObject cpu = tab->place();
+    CHECK(!cpu.isEmpty() && back->isVisible() && forward->isVisible() && back->isEnabled() && !forward->isEnabled());
+    const auto go = [&](QPushButton *key) { CHECK(key->isEnabled()); key->click(); settle(); };
+    const bool studio = theme::experimentalEnabled();
+    // At both sides of the key that applies.
+    QPushButton *apply = nullptr;
+    for (auto *b : tab->findChildren<QPushButton *>(QStringLiteral("btnAccent")))
+        if (b->isVisible() && (studio ? b->parentWidget() == back->parentWidget() : b->text() == QStringLiteral("Apply checked"))) apply = b;
+    CHECK(apply);
+    const auto x = [&](QWidget *w) { return w->mapTo(tab, QPoint()).x(); };
+    CHECK(x(back) + back->width() <= x(apply) && x(apply) + apply->width() <= x(forward));
+    if (studio) CHECK(std::abs(x(apply) + apply->width() / 2 - tab->width() / 2) <= 2);  // the key itself stays on the axis
+    QList<std::function<void()>> steps;
+    if (studio) {
+        const auto page = tab->findChild<optimizestudio::Page *>();
+        CHECK(page);
+        const auto press = [tab](const char *name) {
+            for (auto *key : tab->findChildren<QPushButton *>(QStringLiteral("groupKey"))) if (key->isVisible() && key->text() == QLatin1String(name)) { key->click(); return; }
+            CHECK(!"no such key");
+        };
+        QTabBar *views = nullptr;
+        for (auto *bar : tab->findChildren<QTabBar *>()) if (bar->isVisible() && bar->count() == 4 && bar->tabText(0) == QStringLiteral("Settings")) views = bar;
+        CHECK(views);
+        page->stage(QStringLiteral("cpu.governor"), QStringLiteral("performance"));
+        settle();
+        steps = {[=] { press("Memory"); }, [=] { press("Boot Options"); }, [=] { views->setCurrentIndex(1); }, [=] { press("Calibration"); },
+                 [=] { views->setCurrentIndex(2); press("Mine"); }, [=] { press("Other"); }, [=] { views->setCurrentIndex(3); }, [=] { press("Autotune"); },
+                 [=] { page->reveal(QStringLiteral("vm.swappiness")); }};
+    } else {
+        auto *groups = tab->findChild<QTabWidget *>();
+        CHECK(groups);
+        for (int i = 1; i < groups->count(); ++i) steps << [=] { groups->setCurrentIndex(i); };
+    }
+    const auto waiting = [&] {
+        if (!studio) return true;
+        for (auto *b : tab->findChildren<QPushButton *>()) if (b->isVisible() && b->text().startsWith(QStringLiteral("Apply 1 "))) return true;
+        return false;
+    };
+    CHECK(waiting());
+    QList<QJsonObject> been{cpu};
+    for (const auto &step : steps) {
+        step();
+        settle();
+        CHECK(tab->place() != been.constLast() && !forward->isEnabled());
+        been << tab->place();
+    }
+    CHECK(been.size() >= 4);
+    for (qsizetype i = been.size() - 2; i >= 0; --i) { go(back); CHECK(tab->place() == been.at(i) && forward->isEnabled()); }
+    CHECK(waiting());  // neither lost nor written
+    go(back);
+    CHECK(tabs->currentIndex() == 0);
+    for (auto *key : win.findChildren<QShortcut *>(Qt::FindDirectChildrenOnly)) if (key->key() == QKeySequence(QStringLiteral("Alt+Right"))) Q_EMIT key->activated();
+    settle();
+    CHECK(tabs->currentWidget() == tab && tab->place() == cpu);
+    for (qsizetype i = 1; i < been.size(); ++i) { go(forward); CHECK(tab->place() == been.at(i)); }
+    CHECK(!forward->isEnabled());
+    // Another way from the middle: what was ahead is gone.
+    go(back);
+    go(back);
+    CHECK(forward->isEnabled());
+    steps.last()();
+    settle();
+    CHECK(!forward->isEnabled() && back->isEnabled());
+    // One jump to a setting from another page is one step.
+    tabs->setCurrentIndex(0);
+    settle();
+    tabs->setCurrentWidget(tab);
+    tab->navigateSetting(QStringLiteral("cpu.governor"));
+    settle();
+    CHECK(tab->place() != been.at(1));
+    go(back);
+    CHECK(tabs->currentIndex() == 0);
+    if (const QString shot = qEnvironmentVariable("CENTURION_HISTORY_SHOT"); !shot.isEmpty()) {
+        tabs->setCurrentWidget(tab);
+        settle();
+        CHECK(win.grab().save(shot));
+    }
+    QThreadPool::globalInstance()->waitForDone();
+}
+
 // What was not written stands in the panel at the right, one press away from its setting; a risky value is asked for there
 // before it is tried, and what the helper will do with a waiting value is said before Apply.
 static void optimizeRiskTest(QFile &f) {
@@ -3419,6 +3567,26 @@ static void optimizeLazyTest() {
     qunsetenv("CENTURION_TUNE_FAKE");
 }
 
+/// A systemctl that cannot start ends the restart with an error, once.
+static void pipewireRestartTest() {
+    QTemporaryDir bin;
+    QFile f(bin.filePath("systemctl"));
+    CHECK(f.open(QIODevice::WriteOnly) && f.write("#!/nonexistent-interpreter\n") > 0);
+    f.close();
+    CHECK(f.setPermissions(f.permissions() | QFileDevice::ExeOwner));
+    const QByteArray path = qgetenv("PATH");
+    qputenv("PATH", bin.path().toUtf8());
+    QObject context;
+    QStringList told;
+    sysadmin::run(QJsonObject{{"op", "pipewire_restart"}}, &context, [&](bool ok, const QString &message) { told << (ok ? "ok" : message); });
+    for (int i = 0; i < 200 && (told.isEmpty() || i < 10); ++i) {
+        QCoreApplication::processEvents();
+        QThread::msleep(5);
+    }
+    qputenv("PATH", path);
+    CHECK(told.size() == 1 && told.first().startsWith("systemctl could not be started: "));
+}
+
 // Experimental: the fan curve editor, the PIN window and the shared keyboard drawing.
 /// The Misc page is built, locked and unlocked with each graphics setting (CENTURION_GRAPHICS).
 static void miscPageTest() {
@@ -3573,40 +3741,51 @@ int main(int argc, char **argv) {
     QTemporaryDir settings;
     CHECK(settings.isValid() && qputenv("XDG_CONFIG_HOME", settings.path().toUtf8()));
     QApplication app(argc, argv);
-    if (app.arguments().contains("--setup-wizard")) setupWizardTest();
-    else if (app.arguments().contains("--studio-widgets")) studioWidgetsTest();
-    else if (app.arguments().contains("--misc-page")) miscPageTest();
-    else if (app.arguments().contains("--optimize-lazy")) optimizeLazyTest();
-    else if (app.arguments().contains("--dashboard")) HomeTabTest::dashboard();
-    else if (app.arguments().contains("--drive-dialog")) historyDialogTest();
-    else if (app.arguments().contains("--overview")) overviewTest();
-    else if (app.arguments().contains("--health-alert")) healthAlertTest();
-    else if (app.arguments().contains("--health-nav")) healthNavigationTest();
-    else if (app.arguments().contains("--system-info")) systemInfoTest();
-    else if (app.arguments().contains("--sensor-batch")) SensorBatchTest::run();
-    else if (app.arguments().contains("--sensor-clients")) SensorBatchTest::clients();
-    else if (app.arguments().contains("--dgpu")) DgpuPageTest::run();
-    else if (app.arguments().contains("--minute")) BatteryHistoryTest::minute();
-    else if (app.arguments().contains("--battery-live")) BatteryHistoryTest::live();
-    else if (app.arguments().contains("--history")) BatteryHistoryTest::run(false);
-    else if (app.arguments().contains("--writer")) BatteryHistoryTest::writer();
-    else if (app.arguments().contains("--slow-disk")) BatteryHistoryTest::slowDisk();
-    else if (app.arguments().contains("--retry")) BatteryHistoryTest::run(true);
-    else if (app.arguments().contains("--hwmon-parallel")) testHwmonParallel(false);
-    else if (app.arguments().contains("--hwmon-metadata")) testHwmonParallel(true);
-    else if (app.arguments().contains("--hwmon-contended")) testHwmonContended();
-    else if (app.arguments().contains("--hwmon-names")) testHwmonNames();
-    else if (app.arguments().contains("--hwmon-locks")) testHwmonLocks();
-    else if (app.arguments().contains("--locks")) testDiscoveryLocks();
-    else if (app.arguments().contains("--quick-panel")) HomeTabTest::quickPanel();
-    else if (app.arguments().contains("--live-tiles")) HomeTabTest::liveTiles();
-    else if (app.arguments().contains("--sensor-lifetime")) {
+    const auto lifetime = [] {
         testSensorLifetime();
         sysinfo::testClock += telemetry::Tick(2000); // expire the previous D-Bus snapshot’s empty battery slot
         HomeTabTest::battery(false);
         testPackagePower();
-    } else {
+    };
+    const auto home = [] {
         HomeTabTest::run();
         HomeTabTest::battery(true);
-    }
+    };
+    const std::pair<const char *, std::function<void()>> tests[] = {
+        {"--setup-wizard", setupWizardTest},
+        {"--studio-widgets", studioWidgetsTest},
+        {"--misc-page", miscPageTest},
+        {"--pipewire-restart", pipewireRestartTest},
+        {"--optimize-lazy", optimizeLazyTest},
+        {"--optimize-history", optimizeHistoryTest},
+        {"--dashboard", HomeTabTest::dashboard},
+        {"--drive-dialog", historyDialogTest},
+        {"--overview", overviewTest},
+        {"--health-alert", healthAlertTest},
+        {"--health-nav", healthNavigationTest},
+        {"--system-info", systemInfoTest},
+        {"--sensor-batch", SensorBatchTest::run},
+        {"--sensor-clients", SensorBatchTest::clients},
+        {"--dgpu", DgpuPageTest::run},
+        {"--minute", BatteryHistoryTest::minute},
+        {"--battery-live", BatteryHistoryTest::live},
+        {"--history", [] { BatteryHistoryTest::run(false); }},
+        {"--writer", BatteryHistoryTest::writer},
+        {"--slow-disk", BatteryHistoryTest::slowDisk},
+        {"--retry", [] { BatteryHistoryTest::run(true); }},
+        {"--hwmon-parallel", [] { testHwmonParallel(false); }},
+        {"--hwmon-metadata", [] { testHwmonParallel(true); }},
+        {"--hwmon-contended", testHwmonContended},
+        {"--hwmon-names", testHwmonNames},
+        {"--hwmon-locks", testHwmonLocks},
+        {"--locks", testDiscoveryLocks},
+        {"--quick-panel", HomeTabTest::quickPanel},
+        {"--live-tiles", HomeTabTest::liveTiles},
+        {"--sensor-lifetime", lifetime},
+    };
+    const QString wanted = app.arguments().value(1);
+    if (wanted.isEmpty()) return home(), 0;
+    for (const auto &[name, test] : tests) if (wanted == QLatin1String(name)) return test(), 0;
+    qCritical("unknown test %s", qPrintable(wanted));
+    return 2;
 }

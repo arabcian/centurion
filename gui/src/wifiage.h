@@ -45,10 +45,8 @@ inline Age ageFromSnapshot(std::optional<Tick> seen, std::optional<Tick> observe
                            std::optional<Tick> now) {
     if (!receipt || !now || *receipt > *now || (dump && *dump > *receipt) ||
         (observed && (*observed > *receipt || (dump && *observed > *dump)))) return {};
-    const bool dumpValid = dump.has_value();
-    if (observed && *observed <= *receipt && (!dump || (dumpValid && *observed <= *dump)))
-        return {*now - *observed, true};
-    return {age(seen, elapsed(dumpValid ? dump : receipt, now)), false};
+    if (observed) return {*now - *observed, true};
+    return {age(seen, elapsed(dump ? dump : receipt, now)), false};
 }
 struct Range { int low, high, center, width, bandIndex; unsigned disabled = 0; };
 inline bool vht80Center(double center) {

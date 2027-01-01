@@ -1,5 +1,6 @@
 #include "operationevents.h"
 #include "consolelog.h"
+#include "guisettings.h"
 #include "privileged.h"
 #include "mainwindow.h"
 #include <QFile>
@@ -286,10 +287,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
             if (theme::experimentalEnabled()) pages->setWings(lightingAccess_->controls(page), nullptr);
             else layout->addWidget(lightingAccess_->controls(page));
             pages->addPage(zone, QStringLiteral("zones"), tr("Zones"), tr("Effect, brightness and four zone colours"));
-            pages->addPage(reactiveLighting_->liveEffectsPage(pages), QStringLiteral("live"), tr("Live effects"),
-                           tr("Sound and screen effects"));
-            pages->addPage(reactiveLighting_->resourcePage(pages), QStringLiteral("resource"), tr("Resource Reactive"),
-                           tr("System load and sensors as key gauges"));
+            addReactivePages(pages);
             pages->restore();
             layout->addWidget(pages, 1);
             tabs_->addTab(page, tr("Lighting"));
@@ -303,10 +301,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         auto *pages = new LightingPages(page);
         if (theme::experimentalEnabled()) pages->setWings(lightingAccess_->controls(page), nullptr);
         else layout->addWidget(lightingAccess_->controls(page));
-        pages->addPage(reactiveLighting_->liveEffectsPage(pages), QStringLiteral("live"), tr("Live effects"),
-                       tr("Sound and screen effects"));
-        pages->addPage(reactiveLighting_->resourcePage(pages), QStringLiteral("resource"), tr("Resource Reactive"),
-                       tr("System load and sensors as key gauges"));
+        addReactivePages(pages);
         pages->restore();
         layout->addWidget(pages, 1);
         tabs_->addTab(page, tr("Lighting"));
@@ -434,22 +429,21 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     // Keep startup history independent across the two shells. Migrate the old
     // Experimental preference without changing Classic's previous Home default.
     const QString workspace = theme::experimentalEnabled() ? QStringLiteral("ui/experimental/") : QStringLiteral("ui/classic/");
-    QSettings startupSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    QSettings startupSettings = guisettings::open();
     const QString defaultMode = theme::experimentalEnabled() && startupSettings.value(QStringLiteral("ui/restore_last_page"), true).toBool()
         ? QStringLiteral("last") : QStringLiteral("Home");
     const QString mode = startupSettings.value(workspace + QStringLiteral("startup"), defaultMode).toString();
     const QString last = mode == QLatin1String("last")
         ? startupSettings.value(workspace + QStringLiteral("last_page"), theme::experimentalEnabled() ? startupSettings.value(QStringLiteral("ui/last_page"), QStringLiteral("Home")) : QVariant(QStringLiteral("Home"))).toString() : mode;
     tabs_->setCurrentIndex(0);
-    for (int i = 0; i < tabs_->count(); ++i)
-        if (tabs_->isTabEnabled(i) && tabs_->tabBar()->tabData(i).toString() == last) { tabs_->setCurrentIndex(i); break; }
+    if (const int i = pageIndex(last); tabs_->isTabEnabled(i)) tabs_->setCurrentIndex(i);
     syncExperimentalNavigation();
     crashlog::setPage(tabs_->tabBar()->tabData(tabs_->currentIndex()).toString());
     connect(tabs_, &QTabWidget::currentChanged, this, [this, workspace](int i) {
         if (i < 0 || i >= tabs_->count()) return;
         crashlog::setPage(tabs_->tabBar()->tabData(i).toString());
         syncExperimentalNavigation();
-        QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+        QSettings settings = guisettings::open();
         settings.setValue(workspace + QStringLiteral("last_page"), tabs_->tabBar()->tabData(i).toString());
     });
     auto *navigationPreferences = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+F")), this);
@@ -457,7 +451,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     connect(navigationPreferences, &QShortcut::activated, this, &MainWindow::showNavigationPreferences);
     tabs_->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(tabs_->tabBar(), &QWidget::customContextMenuRequested, this, [this] { showNavigationPreferences(); });
-    QSettings windowSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    QSettings windowSettings = guisettings::open();
     restoreGeometry(windowSettings.value(QStringLiteral("ui/window_geometry")).toByteArray());
     connect(&operations::events(), &operations::Events::changed, this, &MainWindow::sampleOperations);
     connect(qApp, &QGuiApplication::commitDataRequest, this, &MainWindow::returnFansAtSessionEnd);
@@ -483,16 +477,15 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     });
     auto *operationsShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+O")), this);
     connect(operationsShortcut, &QShortcut::activated, this, &MainWindow::showOperations);
-    pageHistory_.append(tabs_->currentWidget());
-    pageHistoryPos_ = 0;
-    connect(tabs_, &QTabWidget::currentChanged, this, [this](int index) {
-        QWidget *page = tabs_->widget(index);
-        if (!page || replayingPageHistory_ || pageHistory_.value(pageHistoryPos_) == page) return;
-        pageHistory_ = pageHistory_.mid(0, pageHistoryPos_ + 1);
-        pageHistory_.append(page);
-        if (pageHistory_.size() > 50) pageHistory_.removeFirst();
-        pageHistoryPos_ = int(pageHistory_.size()) - 1;
-    });
+    // One jump can change the page and then what is open on it: only where it ends is a step of the history.
+    historyTimer_ = new QTimer(this);
+    historyTimer_->setSingleShot(true);
+    connect(historyTimer_, &QTimer::timeout, this, &MainWindow::recordVisit);
+    const auto moved = [this] { if (!replayingPageHistory_) historyTimer_->start(0); };
+    connect(tabs_, &QTabWidget::currentChanged, this, moved);
+    connect(optimize_, &OptimizeTab::moved, this, moved);
+    connect(optimize_, &OptimizeTab::stepRequested, this, &MainWindow::stepPageHistory);
+    moved();
     for (const int delta : {-1, 1}) {
         auto *shortcut = new QShortcut(QKeySequence(delta < 0 ? QStringLiteral("Alt+Left") : QStringLiteral("Alt+Right")), this);
         connect(shortcut, &QShortcut::activated, this, [this, delta] { stepPageHistory(delta); });
@@ -503,8 +496,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     }
     connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
         if (isVisible() && !isMinimized())
-            QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
-                .setValue(QStringLiteral("ui/window_geometry"), saveGeometry());
+            guisettings::open().setValue(QStringLiteral("ui/window_geometry"), saveGeometry());
     });
 }
 
@@ -565,14 +557,25 @@ void MainWindow::assignPageIds() {
     }
 }
 
+int MainWindow::pageIndex(const QString &id) const {
+    for (int i = 0; i < tabs_->count(); ++i)
+        if (tabs_->tabBar()->tabData(i).toString() == id) return i;
+    return -1;
+}
+
+void MainWindow::addReactivePages(LightingPages *pages) {
+    pages->addPage(reactiveLighting_->liveEffectsPage(pages), QStringLiteral("live"), tr("Live effects"),
+                   tr("Sound and screen effects"));
+    pages->addPage(reactiveLighting_->resourcePage(pages), QStringLiteral("resource"), tr("Resource Reactive"),
+                   tr("System load and sensors as key gauges"));
+}
+
 void MainWindow::arrangeTabs() {
     assignPageIds();
     const auto &originalNames = navigationPageIds();
     int target = 0;
     for (const QString &id : originalNames) {
-        int from = -1;
-        for (int i = 0; i < tabs_->count(); ++i)
-            if (tabs_->tabBar()->tabData(i).toString() == id) { from = i; break; }
+        const int from = pageIndex(id);
         if (from < 0) continue;
         if (from != target) tabs_->tabBar()->moveTab(from, target);
         // Shorten labels only where it helps; the full name is still in the
@@ -685,8 +688,7 @@ void MainWindow::installExperimentalShell() {
         });
     }
     // A narrow window drops the names by itself; this is the user's own choice.
-    expNamesHidden_ = QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
-        .value(QStringLiteral("ui/rail_collapsed"), false).toBool();
+    expNamesHidden_ = guisettings::open().value(QStringLiteral("ui/rail_collapsed"), false).toBool();
     expBar_->setNamesWanted(!expNamesHidden_);
     rebuildExperimentalNavigation();
     syncStatusChips();
@@ -756,8 +758,7 @@ void MainWindow::setNavigationNamesHidden(bool hidden) {
     if (!expBar_ || hidden == expNamesHidden_) return;
     expNamesHidden_ = hidden;
     expBar_->setNamesWanted(!hidden);
-    QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
-        .setValue(QStringLiteral("ui/rail_collapsed"), hidden);
+    guisettings::open().setValue(QStringLiteral("ui/rail_collapsed"), hidden);
 }
 
 void MainWindow::showNavigationPreferences() {
@@ -778,7 +779,7 @@ void MainWindow::showNavigationPreferences() {
             }
         }
     }
-    QSettings st(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    QSettings st = guisettings::open();
     const QString key = QStringLiteral("ui/navigation_favorites_v1");
     QStringList favorites = st.value(key).toStringList();
     favorites.removeDuplicates();
@@ -802,8 +803,7 @@ void MainWindow::showNavigationPreferences() {
             const auto path = id.mid(8); const auto slash = path.indexOf(QLatin1Char('/'));
             if (slash <= 0) continue;
             const auto pageId = path.left(slash), control = path.mid(slash+1);
-            for (int i=0;i<tabs_->count();++i) {
-                if (!tabs_->isTabEnabled(i) || tabs_->tabBar()->tabData(i).toString()!=pageId) continue;
+            if (const int i = pageIndex(pageId); tabs_->isTabEnabled(i)) {
                 for (const auto &entry : navigationtargets::entries(tabs_->widget(i))) if (entry.id==control)
                     targets.append(Target{id,tabs_->tabText(i)+QStringLiteral(" / ")+QCoreApplication::translate("NavigationTargets",entry.title.toUtf8().constData()),{},pageId,control,{}});
                 // The fixed AMD catalog is metadata only, not proof of support.
@@ -840,7 +840,7 @@ void MainWindow::showNavigationPreferences() {
         if (!favorites.contains(target.id)) continue;
         connect(menu.addAction(target.label), &QAction::triggered, this, [this, target] {
             if (!target.controlId.isEmpty()) {
-                for (int i=0;i<tabs_->count();++i) if (tabs_->isTabEnabled(i) && tabs_->tabBar()->tabData(i).toString()==target.pageId) {
+                if (const int i = pageIndex(target.pageId); tabs_->isTabEnabled(i)) {
                     tabs_->setCurrentIndex(i);
                     if (!navigationtargets::reveal(tabs_->widget(i),target.controlId)) uinavigator::showUnavailable(this);
                     return;
@@ -858,8 +858,7 @@ void MainWindow::showNavigationPreferences() {
                 const int index = tabs_->indexOf(optimize_);
                 if (index>=0 && tabs_->isTabEnabled(index)) { tabs_->setCurrentIndex(index); optimize_->navigateSetting(target.settingKey); return; }
             } else {
-                for (int i = 0; i < tabs_->count(); ++i)
-                    if (tabs_->isTabEnabled(i) && tabs_->tabBar()->tabData(i).toString() == target.id.mid(5)) { tabs_->setCurrentIndex(i); return; }
+                if (const int i = pageIndex(target.id.mid(5)); tabs_->isTabEnabled(i)) { tabs_->setCurrentIndex(i); return; }
             }
             uinavigator::showUnavailable(this);
         });
@@ -953,6 +952,12 @@ QStringList MainWindow::activeOperations() const {
     return privileged::activeOperations() + activeGuiOperations();
 }
 
+static bool firmwareUpdateRunning(const QObject *window) {
+    for (auto *process : window->findChildren<QProcess *>(QStringLiteral("firmwareUpdateProcess")))
+        if (process->state() != QProcess::NotRunning) return true;
+    return false;
+}
+
 QStringList MainWindow::activeGuiOperations() const {
     QStringList out;
     if (safeModeRunning_) out << tr("Safe mode");
@@ -972,6 +977,7 @@ QStringList MainWindow::activeGuiOperations() const {
     for (auto *box : findChildren<GpuStressBox *>()) if (box->operationActive()) out << tr("GPU stress test");
     for (auto *box : findChildren<MemTestBox *>()) if (box->operationActive()) out << tr("Memory test");
     for (auto *box : findChildren<CoSearchDialog *>()) if (box->operationActive()) out << tr("CO Search");
+    if (firmwareUpdateRunning(this)) out << tr("Firmware update");
     out.removeDuplicates();
     return out;
 }
@@ -984,6 +990,7 @@ bool MainWindow::prepareForSignalExit() {
     for (auto *dialog : findChildren<CoSearchDialog *>()) {
         if (!dialog->prepareForShutdown()) ready = false;
     }
+    if (firmwareUpdateRunning(this)) ready = false;  // the exit is asked again when it ends
     // Nobody can answer the question of canQuit() here, and the fan guard ends with this process.
     if (home_->hasGuardedFans() && !exitFansAsked_) {
         exitFansAsked_ = true;
@@ -1005,7 +1012,7 @@ void MainWindow::returnFansAtSessionEnd() {
 }
 
 bool MainWindow::canQuit() {
-    if (exitFansLate_) return true;  // a quit signal has waited long enough for the fans
+    if (exitFansLate_ && !firmwareUpdateRunning(this)) return true;  // a quit signal has waited long enough for the fans
     const auto active = activeOperations();
     if (!active.isEmpty()) {
         QMessageBox::information(this, tr("Exit deferred"), tr("Finish the active operations before exiting Centurion.") + QStringLiteral("\n\n") + active.join(QLatin1Char('\n')));
@@ -1098,10 +1105,36 @@ void MainWindow::showOperations() {
     dialog.exec();
 }
 
+MainWindow::Visit MainWindow::currentVisit() const {
+    QWidget *page = tabs_->currentWidget();
+    return {page, page == optimize_ ? optimize_->place() : QJsonObject()};
+}
+
+void MainWindow::recordVisit() {
+    historyTimer_->stop();
+    const Visit now = currentVisit();
+    if (!now.page) return;
+    const Visit last = pageHistory_.value(pageHistoryPos_);
+    if (now == last) return;
+    if (now.page == last.page && last.place.isEmpty()) {
+        pageHistory_[pageHistoryPos_] = now;  // Optimizations has its rows now
+        return;
+    }
+    pageHistory_ = pageHistory_.mid(0, pageHistoryPos_ + 1);
+    pageHistory_.append(now);
+    if (pageHistory_.size() > 50) pageHistory_.removeFirst();
+    pageHistoryPos_ = int(pageHistory_.size()) - 1;
+    syncHistoryKeys();
+}
+
+void MainWindow::syncHistoryKeys() { optimize_->setSteps(pageHistoryPos_ > 0, pageHistoryPos_ + 1 < pageHistory_.size()); }
+
 void MainWindow::stepPageHistory(int delta) {
+    if (historyTimer_->isActive()) recordVisit();
     const int next = pageHistoryPos_ + delta;
     if (next < 0 || next >= pageHistory_.size()) return;
-    const int index = tabs_->indexOf(pageHistory_.at(next));
+    const Visit to = pageHistory_.at(next);
+    const int index = tabs_->indexOf(to.page);
     if (index < 0) return;
     if (!tabs_->isTabEnabled(index)) {
         if (coSearchNavigationLocked_) statusBar()->showMessage(privileged::coSearchUnavailable(), 5000);
@@ -1110,18 +1143,13 @@ void MainWindow::stepPageHistory(int delta) {
     replayingPageHistory_ = true;
     pageHistoryPos_ = next;
     tabs_->setCurrentIndex(index);
+    if (to.page == optimize_) optimize_->openPlace(to.place);
+    pageHistory_[next] = currentVisit();  // a preset may be gone by now: what is shown instead is no new step
     replayingPageHistory_ = false;
+    syncHistoryKeys();
 }
 
 void MainWindow::showQuickNavigator() { uinavigator::open(tabs_, this); }
-
-void MainWindow::placeHeaderControls() {
-    if (!sectionsButton_) return;
-    sectionsButton_->adjustSize();
-    sectionsButton_->move(std::max(0, tabs_->width() - sectionsButton_->width() - 13),
-                           std::max(0, (tabs_->tabBar()->height() - sectionsButton_->height()) / 2));
-    sectionsButton_->raise();
-}
 
 // The selector rail hugs its keys: document mode would stretch the tab bar (and
 // so the rail painted behind it) across the whole window. Text tabs size
@@ -1131,7 +1159,7 @@ void MainWindow::placeHeaderControls() {
 void MainWindow::fitTabs() {
     if (!tabs_ || theme::experimentalEnabled()) return;
     QTabBar *bar = tabs_->tabBar();
-    const int room = tabs_->width() - theme::brandInset() - (sectionsButton_ ? 148 : 8);
+    const int room = tabs_->width() - theme::brandInset() - 8;
     const int w = std::max(120, std::min(bar->sizeHint().width(), room));
     if (w != tabW_) { tabW_ = w; bar->setMaximumWidth(w); }
 }
@@ -1140,7 +1168,6 @@ void MainWindow::resizeEvent(QResizeEvent *e) {
     QMainWindow::resizeEvent(e);
     crashlog::setWindow(size());
     fitTabs();
-    placeHeaderControls();
     // Parts that arrange themselves by their size ask their parents for a new layout. Answered now and not after the
     // next frame, no half-arranged frame is drawn while the window is dragged. One call answers what is asked so far;
     // each answer can make the next parent ask, so this repeats for as many levels as a page has.
@@ -1156,7 +1183,6 @@ void MainWindow::showEvent(QShowEvent *e) {
         mark_->move(theme::BRAND_X, std::max(0, (tabs_->tabBar()->height() - mark_->height()) / 2));
         mark_->raise();
     }
-    placeHeaderControls();
     // First time the window opens (not the tray-only start): the setup wizard, once per user.
     if (!wizardChecked_) {
         wizardChecked_ = true;
@@ -1323,9 +1349,7 @@ bool MainWindow::coSearchConflictingOperation() const {
         if (box->operationActive()) return true;
     for (auto *page : findChildren<TestingPage *>())
         if (page->operationActive()) return true;
-    for (auto *process : findChildren<QProcess *>(QStringLiteral("firmwareUpdateProcess")))
-        if (process->state() != QProcess::NotRunning) return true;
-    return false;
+    return firmwareUpdateRunning(this);
 }
 
 void MainWindow::refreshCoSearchLock() {
@@ -1394,7 +1418,7 @@ void MainWindow::reveal() {
 }
 
 void MainWindow::hideEvent(QHideEvent *e) {
-    if (!isMinimized()) QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui")).setValue(QStringLiteral("ui/window_geometry"), saveGeometry());
+    if (!isMinimized()) guisettings::open().setValue(QStringLiteral("ui/window_geometry"), saveGeometry());
     if (!isMinimized()) {
         unlock::Manager::instance().lock(true);
         if (lightingAccess_) lightingAccess_->release();
@@ -1404,7 +1428,7 @@ void MainWindow::hideEvent(QHideEvent *e) {
 }
 
 void MainWindow::closeEvent(QCloseEvent *e) {
-    if (!isMinimized()) QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui")).setValue(QStringLiteral("ui/window_geometry"), saveGeometry());
+    if (!isMinimized()) guisettings::open().setValue(QStringLiteral("ui/window_geometry"), saveGeometry());
     if (hideOnClose_ && !forceQuit_) {
         if (!confirmStopMeasurements()) { e->ignore(); return; }
         unlock::Manager::instance().lock(true);

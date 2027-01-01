@@ -2,7 +2,7 @@
 """Source-level protocol guards. Native Rust/Qt tests are separate."""
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
-backend=(root/'crates/centurion-helpers/src/netguard.rs').read_text()
+backend=(root/'crates/centurion-helpers/src/netguard/ops.rs').read_text()
 handler=backend.split('pub fn handle(req:',1)[1]
 assert handler.index('helper_lock("netguard-helper")') < handler.index('expected_firewall_matches(req, &cfg.fw)') < handler.index('cfg.fw.apply(req)') < handler.index('nft_feed(&["-c"')
 ui=(root/'gui/src/netfirewall.cpp').read_text()

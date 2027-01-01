@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "diagsources.h"
 #include "glyphs.h"
 #include "gpustressbox.h"
 #include "consolelog.h"
@@ -37,12 +38,6 @@ constexpr int SETTLE_MS = 3000;     // kernel events reach onFault ~1.5 s after 
 
 // tr()'s plural count is an int; a broken VRAM run can have more wrong words than that.
 int plural(qint64 n) { return int(qMin<qint64>(n, INT_MAX)); }
-
-QString findTool(const QString &name) {
-    QString p = QStandardPaths::findExecutable(name);
-    if (p.isEmpty()) p = QStandardPaths::findExecutable(name, {QStringLiteral("/usr/local/bin"), QStringLiteral("/usr/bin")});
-    return p;
-}
 
 } // namespace
 
@@ -92,7 +87,7 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
     outer->addWidget(frame);
     auto *root = new QVBoxLayout(frame);
 
-    program_ = findTool(QStringLiteral("centurion-gpustress"));
+    program_ = testcard::findTool(QStringLiteral("centurion-gpustress"));
     if (program_.isEmpty()) {
         auto *hint = new QLabel(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::MUTED,
             tr("Checks a GPU curve or memory offset with Vulkan compute work. Needs centurion-gpustress, which is "
@@ -227,7 +222,7 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
     connect(ticker_, &QTimer::timeout, this, &GpuStressBox::tick);
 
     // A run of an earlier session that never ended: the machine went down under it (or Centurion did).
-    const QJsonArray crashed = gpustress::settle(curvehistory::bootId());
+    const QJsonArray crashed = gpustress::settle(diagsrc::bootId());
     if (!crashed.isEmpty()) {
         const QJsonObject c = crashed.last().toObject();
         const QString curve = curvevalues::label(c.value(QStringLiteral("curve")).toString(), c.value(QStringLiteral("curve_fp")).toString());
@@ -467,7 +462,7 @@ void GpuStressBox::finished(int exitCode, bool crashed) {
 
 QJsonObject GpuStressBox::record(const QString &verdict, qint64 seconds) const {
     QJsonObject result{
-        {QStringLiteral("id"), id_}, {QStringLiteral("boot"), curvehistory::bootId()},
+        {QStringLiteral("id"), id_}, {QStringLiteral("boot"), diagsrc::bootId()},
         {QStringLiteral("t"), QDateTime::currentSecsSinceEpoch()}, {QStringLiteral("mode"), gpustress::modeName(runMode_)},
         {QStringLiteral("pci"), pci_}, {QStringLiteral("device"), deviceName_},
         {QStringLiteral("mib"), run_state_.bytes / (1024 * 1024)}, {QStringLiteral("seconds"), seconds},

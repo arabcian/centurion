@@ -1,5 +1,6 @@
 #include <QSaveFile>
 #include "operationevents.h"
+#include "mutedlabel.h"
 #include "onscreen.h"
 #include "presetstorage.h"
 #include "unlock.h"
@@ -95,12 +96,6 @@ static const struct { const char *label, *widest; } READINGS[] = {
     {QT_TRANSLATE_NOOP("AmdGpuTab", "Fan"), "99999 RPM"}, {QT_TRANSLATE_NOOP("AmdGpuTab", "Hotspot temperature"), "100 °C"},
 };
 
-static QLabel *muted(const QString &t) {
-    auto *l = new QLabel(t);
-    l->setProperty("role", "muted");
-    l->setWordWrap(true);
-    return l;
-}
 static QSpinBox *spin(int lo, int hi, int v, const QString &suffix) {
     // The current value is always reachable: some firmware reports stock
     // points outside its own OD_RANGE (the helper accepts them unchanged).

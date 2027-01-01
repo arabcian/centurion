@@ -5,12 +5,14 @@ These checks complement, but never replace, a real Qt6 build and GUI smoke test.
 Run: python3 gui/tests/health_ui_static_test.py
 """
 from pathlib import Path
-import re
+
+from sourcebody import whole
 
 SRC = Path(__file__).resolve().parents[1] / "src"
-health = (SRC / "healthtab.cpp").read_text()
+health = whole(SRC / "healthtab.cpp")
 header = (SRC / "healthtab.h").read_text()
 overview = (SRC / "overviewpage.cpp").read_text()
+cards = (SRC / "overviewcards.cpp").read_text()
 smart = (SRC / "smartpage.cpp").read_text()
 sources = (SRC / "diagsources.cpp").read_text()
 
@@ -35,18 +37,12 @@ checks = {
     "drive health summary and advanced table": 'detailsButton_->setCheckable(true)' in smart and 'cardsLayout_->addWidget(card)' in smart,
     "unknown drives not called healthy": 'insufficient ? tr("Not checked")' in smart,
     "tool groups do not depend on translated tab text": 'label == QLatin1String' not in health and 'property("toolKey")' in health,
-    "drive health card on the overview": 'id == QLatin1String("disk")) return QStringLiteral("smart")' in overview,
-    "sleep card has no rate without a measured sleep": '!perHour.isDouble()' in overview,
+    "drive health card on the overview": '{"disk", QT_TRANSLATE_NOOP("OverviewPage", "Drive Health"), "smart"' in cards,
+    "sleep card has no rate without a measured sleep": '!perHour.isDouble()' in cards.split('sleepBody(', 1)[1].split('\n}\n', 1)[0],
     "install hint is not Gentoo-only": 'emerge' not in smart,
     "navigation group headings use the accent in Studio": 'theme::experimentalEnabled() ? theme::ACCENT : theme::MUTED' in health,
 }
 
-# This represents the actual persisted line shape from HealthTab::persist.
-line = ('2026-11-02 15:37:42  boot=12abc34d seq=1245  '
-        'CRITICAL XID     Xid 79: GPU has fallen off the bus  |  NVRM: GPU has fallen off the bus')
-pattern = r'^([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})\s+boot=([a-fA-F0-9]+)\s+seq=([0-9]+)\s+(\S+)\s+(\S+)\s+(.*?)\s+\|\s+(.*)$'
-m = re.match(pattern, line)
-checks['archived log record parsing example'] = bool(m and m.group(2) == '12abc34d' and m.group(3) == '1245' and m.group(6).startswith('Xid 79'))
 checks['archive uses the bounded shared parser'] = 'out.files = scanSavedLog(source, maxBytesPerFile' in sources and 'auto line = parseLine(record)' in sources
 
 for name, ok in checks.items():

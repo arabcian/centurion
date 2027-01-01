@@ -83,10 +83,10 @@ olmadığı için düğme *Device info…*'nun yanında).
   onu `source` eder; `DESTDIR` çıktısı öncekiyle birebir aynı). Paketler `POLKIT_RULESDIR` ile
   kuralı `/usr/share/polkit-1/rules.d`'ye koyar; `/etc/polkit-1/rules.d`'deki aynı adlı kopya onu
   geçersiz kılar (yerel güvenlik seviyesi). Paket varsayılanı seviye 3.
-- **AUR:** `packaging/arch/centurion-experimental-git` (kararlı `centurion` paketi main dalında). Servis
+- **AUR:** `packaging/arch/centurion` ve `centurion-git`. Servis
   etkinleştirilmez, `.install` yalnızca bilgi verir; kaldırırken `tune-helper restore` çalışır.
   Yayından önce: `updpkgsums` ve `.SRCINFO`.
-- **COPR:** `packaging/fedora/centurion-experimental.spec`, `make-dist.sh` tarball'u (crate'ler vendored,
+- **COPR:** `packaging/fedora/centurion.spec`, `make-dist.sh` tarball'u (crate'ler vendored,
   çevrimdışı derleme), `%systemd_post` / `%udev_rules_update`. `-march=native` / PGO kapalı,
   LTO ve sertleştirme Fedora bayraklarından. SELinux: helper'lar varsayılan `bin_t`.
 - Gentoo ebuild'i hâlâ kendi listesini kuruyor; `install-files.sh`'ye taşınabilir.
@@ -112,7 +112,7 @@ olmadığı için düğme *Device info…*'nun yanında).
 
 | Özellik | Durum | Nerede |
 |---|---|---|
-| V/F Curve Integrity Validator | ✅ | `nvcurve/src/safety.rs` `check_curve_geometry`: profil uygulama ve `nvcurve set` yazmadan önce. Komşularından > 300 MHz yukarıdaki tek nokta (spike) = uyarı (NVIDIA sekmesinde tek nokta bilerek düzenlenebildiği için engellemez); GPU'nun kendi eğrisinde olmayan ters eğim = uyarı. GPU'nun kendi plato/çukurları işaretlenmez. Yazma sonrası geri okuma zaten vardı (`apply_with_retry`). Kontrolden geçmek kararlılık garantisi değildir. |
+| V/F Curve Integrity Validator | ✅ | `nvcurve/src/safety.rs` `check_curve_geometry`: profil uygulama ve `nvcurve set` yazmadan önce. Komşularından > 300 MHz yukarıdaki tek nokta (spike) = uyarı (NVIDIA sekmesinde tek nokta bilerek düzenlenebildiği için engellemez); GPU'nun kendi eğrisinde olmayan ters eğim = uyarı. GPU'nun kendi plato/çukurları işaretlenmez. Yazma sonrası geri okuma zaten vardı (`apply_profile_verified`). Kontrolden geçmek kararlılık garantisi değildir. |
 | Scene Dry Run | ✅ | Scenes → *Preview*: `SceneEngine::preview`, yalnızca okur; desteklenmeyen / atlanacak adımlar, geri alınamaz *Command*, çakışan araçlar (`DriftWatch::culprits`). |
 | Kısmi sahne durumu | ✅ | `scene.json` → `partial`; GUI (`finish`) ve `centurion-gamemode` (PRE/POST/SCENE) yazar. Liste "· partial", tepsi "(partly applied)". Snapshot/rollback yok (karar). |
 | Emergency Safe Mode | ✅ | `centurion-safe-mode` (CPU eğrisi/UV → 0, NVIDIA `reset_all` 30 s zaman aşımıyla, optimizasyon restore, fan boost auto, profil balanced); tepsi *Emergency safe mode…*, D-Bus `SafeMode()` + `SafeModeFinished`. Modül yeniden yükleme yok. |

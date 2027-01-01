@@ -2,6 +2,7 @@
 #include "../src/cpustress.h"
 
 #include <QCoreApplication>
+#include <QFile>
 #include <QTemporaryDir>
 #include <cstdio>
 
@@ -104,6 +105,17 @@ int main(int argc, char **argv) {
     CHECK(settle("new").isEmpty());
     store({{"id", 501}, {"verdict", "running"}, {"boot", "new"}});
     CHECK(settle("new").isEmpty() && load().last().toObject().value("verdict").toString() == "incomplete");
+
+    // A history that is there but cannot be read is not replaced.
+    {
+        QFile f(stateFile());
+        CHECK(f.open(QIODevice::WriteOnly) && f.write("[{\"id\":") == 7);
+    }
+    CHECK(load().isEmpty() && !store({{"id", 1}, {"verdict", "pass"}}) && settle("x").isEmpty());
+    QFile left(stateFile());
+    CHECK(left.open(QIODevice::ReadOnly) && left.readAll() == "[{\"id\":");
+    left.close();
+    CHECK(left.remove() && store({{"id", 1}, {"verdict", "pass"}}) && load().size() == 1);
 
     // Verification: the newest finished test of the profile with the same content; incomplete runs do not count.
     const QString h = profileHash("{\"coall\":-10}");

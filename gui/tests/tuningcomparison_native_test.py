@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the exact semantic and measured-pair comparison algorithms without Qt."""
-from pathlib import Path
-import os, subprocess, tempfile
-root=Path(__file__).resolve().parents[1]
+from native_runner import CHOSEN, run
+
 code=r'''
 #include "tuningsemantic.h"
 #include "frametimepair.h"
@@ -41,10 +40,5 @@ int main() {
     auto x=frametime::parse("interval_ns\n10000000\n"),y=frametime::parse("frametime\n10\n");assert(x.ms==y.ms);
 }
 '''
-with tempfile.TemporaryDirectory() as tmp:
-    src=Path(tmp)/'test.cpp';src.write_text(code)
-    binary=Path(tmp)/'test'
-    flags=os.environ.get('CENTURION_TEST_CXXFLAGS','-O2').split()
-    subprocess.run([os.environ.get('CXX','g++'),'-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(src),'-o',str(binary)],check=True)
-    subprocess.run([str(binary)],check=True)
+run(code, [CHOSEN])
 print('PASS exact semantic comparison and measured-log quality/delta fixtures (100000 integer comparisons)')

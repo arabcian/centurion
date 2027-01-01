@@ -18,7 +18,7 @@
 Name:           centurion
 # Versions were renumbered from 2.0.0 down to 0.9.0: the epoch keeps 0.9.x an upgrade over 2.0.0.
 Epoch:          1
-Version:        0.9.1
+Version:        0.9.2
 Release:        1%{?dist}
 Summary:        Power profile, firmware attribute and CPU/GPU curve tuning for Lenovo Legion laptops
 License:        GPL-3.0-or-later AND (Apache-2.0 OR MIT) AND Unicode-3.0 AND OFL-1.1
@@ -132,15 +132,28 @@ fi
 %postun
 %systemd_postun %{units}
 %udev_rules_update
+if [ $1 -eq 0 ]; then
+    cat <<'MSG'
+centurion: Removed. Left in place (delete by hand; centurion-purge, run before the removal, lets you choose):
+  /etc/centurion, /etc/nvcurve   presets, boot profiles, network guard rules, GPU curves
+  /var/lib/centurion             BIOS memory-timing backups (AodSetupRpl-*: keep these), calibration,
+                                 boot history, kernel logs of crashes, data used per program and day
+  /var/log/centurion             write log, network guard and connection logs
+  /var/cache/centurion           probed values
+  per user: ~/.config/centurion, ~/.config/ryzen-curve-optimizer, ~/.local/state/centurion,
+            ~/.local/share/centurion, ~/.cache/centurion (settings, Health, process and game history)
+MSG
+fi
 
 %files
 %license LICENSE NOTICE gui/data/fonts/OFL-*.txt
-%doc README.md DISCLAIMER.md docs/HANDBOOK.md docs/TECHNICAL.md docs/AUTOTUNE.md docs/AUTOTUNE_ESTIMATES.md docs/HEALTH_CENTER_FEATURES.md docs/HEALTH_DIAGNOSTICS.md docs/RYZEN_TRIALS.md
+%doc README.md DISCLAIMER.md docs/HANDBOOK.md docs/TUTORIAL.md docs/TUTORIAL_TR.md docs/TECHNICAL.md docs/AUTOTUNE.md docs/AUTOTUNE_ESTIMATES.md docs/HEALTH_CENTER_FEATURES.md docs/HEALTH_DIAGNOSTICS.md docs/RYZEN_TRIALS.md
 %{_bindir}/centurion
 %{_bindir}/centurion-health-collector
 %{_bindir}/nvcurve
 %{_bindir}/centurion-gamemode
 %{_bindir}/centurion-safe-mode
+%{_bindir}/centurion-purge
 %{_bindir}/centurion-collect
 %{_bindir}/centurion-intel-uv
 %{_bindir}/centurion-autotune
@@ -189,6 +202,9 @@ fi
 %dir %{_sysconfdir}/nvcurve/profiles
 
 %changelog
+* Fri Jan 01 2027 Cihan <arabcian@users.noreply.github.com> - 1:0.9.2-1
+- 0.9.2 beta, see CHANGELOG.md
+
 * Wed Dec 23 2026 Cihan <arabcian@users.noreply.github.com> - 1:0.9.1-1
 - Update to 0.9.1
 - Build with libpipewire (Wayland screen capture without GStreamer) and LayerShellQt (Quick Settings on Plasma)

@@ -1,5 +1,6 @@
 #pragma once
 #include <QMainWindow>
+#include <QJsonObject>
 #include <QList>
 #include <QStringList>
 #include <functional>
@@ -19,6 +20,7 @@ class LightingTab;
 class Zone4Tab;
 class ReactiveLighting;
 class LightingAccess;
+class LightingPages;
 class NvidiaTab;
 class OptimizeTab;
 class RyzenTab;
@@ -98,6 +100,9 @@ protected:
 private:
     void fitTabs();
     void assignPageIds();
+    /// The tab with this canonical page id, or -1.
+    int pageIndex(const QString &id) const;
+    void addReactivePages(LightingPages *pages);
     void arrangeTabs();
     void showNavigationPreferences();
     void installExperimentalShell();
@@ -109,6 +114,11 @@ private:
     void showQuickNavigator();
     void syncStatusChips();
     void refreshStatusChipTheme();
+    /// A page, and what was open on it (Optimizations only).
+    struct Visit { QWidget *page = nullptr; QJsonObject place; bool operator==(const Visit &) const = default; };
+    Visit currentVisit() const;
+    void recordVisit();
+    void syncHistoryKeys();              ///< the back and forward keys of Optimizations
     void stepPageHistory(int delta);
     void refreshCoSearchLock();
     QStringList activeOperations() const;
@@ -120,13 +130,12 @@ private:
     bool safeModePending_ = false;
     bool exitFansAsked_ = false, exitFansLate_ = false;  // a quit signal asked for Auto fans; it has waited long enough
     bool coSearchNavigationLocked_ = false;
-    QList<QWidget *> pageHistory_;
+    QList<Visit> pageHistory_;
+    QTimer *historyTimer_ = nullptr;
     int pageHistoryPos_ = -1;
     bool replayingPageHistory_ = false;
-    void placeHeaderControls();
     QTabWidget *tabs_ = nullptr;
     int tabW_ = -1;
-    QToolButton *sectionsButton_ = nullptr;  // Classic legacy positioning helper
     shell::Backdrop *expShell_ = nullptr;    // Experimental: the window behind the pages
     shell::TopBar *expBar_ = nullptr;        // brand, page keys, state chips, tools
     QPushButton *expOperations_ = nullptr, *expFavorites_ = nullptr;

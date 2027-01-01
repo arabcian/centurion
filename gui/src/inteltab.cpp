@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "mutedlabel.h"
 #include "smartwatch.h"
 #include "onscreen.h"
 #include "presetstorage.h"
@@ -20,6 +21,7 @@
 #include "privileged.h"
 #include "glyphs.h"
 #include "theme.h"
+#include "throttlestop.h"
 #include "experimentalui.h"
 
 #include <QCheckBox>
@@ -84,12 +86,6 @@ static QGroupBox *box(const QString &title, const char *objName) {
     b->setObjectName(QString::fromLatin1(objName));
     return b;
 }
-static QLabel *muted(const QString &t) {
-    auto *l = new QLabel(t);
-    l->setProperty("role", "muted");
-    l->setWordWrap(true);
-    return l;
-}
 static QDoubleSpinBox *dspin(double lo, double hi, double step, int dec, const QString &suffix) {
     auto *s = new QDoubleSpinBox;
     s->setRange(lo, hi);
@@ -102,6 +98,32 @@ static QDoubleSpinBox *dspin(double lo, double hi, double step, int dec, const Q
     return s;
 }
 
+/// Cards of one row share its height; spare page height goes to the bottom.
+static void addPage(QTabWidget *work, const QString &label, const QList<QList<QWidget *>> &rows) {
+    auto *scroll = new QScrollArea;
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    auto *page = new QWidget;
+    auto *grid = new QGridLayout(page);
+    grid->setContentsMargins(theme::GAP_XS, theme::GAP_S, theme::GAP_XS, theme::GAP_S);
+    grid->setHorizontalSpacing(8);
+    grid->setVerticalSpacing(8);
+    grid->setColumnStretch(0, 1);
+    grid->setColumnStretch(1, 1);
+    int r = 0;
+    for (const QList<QWidget *> &row : rows) {
+        for (QWidget *w : row) w->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // widths from the grid only
+        // Paired cards fill the row's height so both frames end on one line; their contents stay at the top.
+        for (QWidget *w : row) if (w->layout()) w->layout()->setAlignment(Qt::AlignTop);
+        if (row.size() == 1) grid->addWidget(row[0], r, 0, 1, 2, Qt::AlignTop);
+        else { grid->addWidget(row[0], r, 0); grid->addWidget(row[1], r, 1); }
+        ++r;
+    }
+    grid->setRowStretch(r, 1);
+    scroll->setWidget(page);
+    work->addTab(scroll, label);
+}
+
 IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     QDir().mkpath(inteluv::profilesDir());
     auto *root = new QVBoxLayout(this);
@@ -112,6 +134,106 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
 
     // ── top: profile + global ──
     auto *top = new QHBoxLayout;
+    top->addWidget(buildProfileBox(), 1);
+    top->addWidget(buildGlobalBox());
+    root->addLayout(top);
+
+    info_ = new QLabel(tr("Press <b>Read current</b> to query the CPU."));
+    info_->setTextFormat(Qt::RichText);
+    info_->setWordWrap(true);
+    root->addWidget(info_);
+
+    root->addLayout(buildMonitorRow());
+
+    auto *mid = new QHBoxLayout;
+    mid->setSpacing(5);
+    auto *left = new QVBoxLayout, *right = new QVBoxLayout;
+    left->setSpacing(6);
+    right->setSpacing(6);
+    auto *vBox = buildVoltageBox();
+    left->addWidget(vBox);
+    auto *xBox = buildExtrasBox();
+    left->addWidget(xBox);
+    auto *rBox = buildReasonsBox();
+    left->addWidget(rBox);
+    left->addStretch();
+    auto *lBox = buildLimitsBox();
+    right->addWidget(lBox);
+    auto *dBox = buildDaemonBox();
+    right->addWidget(dBox);
+    right->addStretch();
+
+    if (theme::experimentalEnabled()) {
+        // Each task gets its own complete workspace. All controls are the
+        // original widgets; only their parent layout changes in Studio mode.
+        for (QWidget *w : {static_cast<QWidget *>(vBox), static_cast<QWidget *>(xBox),
+                           static_cast<QWidget *>(rBox), static_cast<QWidget *>(lBox),
+                           static_cast<QWidget *>(dBox)}) {
+            left->removeWidget(w);
+            right->removeWidget(w);
+        }
+        delete left;
+        delete right;
+        delete mid;
+        auto *work = new QTabWidget;
+        work->setObjectName(QStringLiteral("intelWorkflows"));
+        work->setDocumentMode(!theme::experimentalEnabled());
+        addPage(work, tr("Voltage, safety && startup"), {{vBox, xBox}, {dBox}});
+        addPage(work, tr("Limits && throttling"), {{lBox, rBox}});
+        root->addWidget(work, 1);
+    } else {
+        mid->addLayout(left, 1);
+        mid->addLayout(right, 1);
+        auto *midHost = new QWidget;
+        midHost->setObjectName("intelMid");
+        midHost->setStyleSheet("#intelMid { background: transparent; }");
+        midHost->setLayout(mid);
+        auto *scroll = new QScrollArea;
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidget(midHost);
+        root->addWidget(scroll, 1);
+    }
+
+    auto *aBox = buildActionsBox();
+    root->addWidget(aBox);
+    auto refreshLock = [this, vBox, xBox, lBox, dBox](bool unlocked) {
+        for (auto *group : {vBox, xBox, lBox, dBox}) group->setEnabled(unlocked);
+        setBusy(busy_);
+    };
+    connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, refreshLock);
+    refreshLock(unlock::Manager::instance().unlocked());
+    setBusy(false);
+
+    auto *logBox = buildLogBox();
+    aBox->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
+    if (theme::experimentalEnabled()) {
+        root->addWidget(experimentalui::disclosure(tr("ACTIVITY LOG  ·  MSR operations"), logBox));
+    }
+    root->addWidget(logBox, 0);
+
+    // Their ranges and starting values come from the CPU (PL4/PP0 would otherwise start at 1 W, the
+    // C-state limit at 0): tickable once Read current has filled them (showStatus enables them).
+    for (QCheckBox *c : {pl4On_, pp0On_, perfOn_, uncOn_, cstOn_}) c->setEnabled(false);
+    // Daemon settings of the stored boot file (world-readable): saveBoot writes them back from these
+    // widgets, so they must start from the stored values, not the defaults.
+    if (QFile f(QString::fromLatin1(BOOT_FILE)); f.open(QIODevice::ReadOnly)) {
+        const QJsonObject d = QJsonDocument::fromJson(f.readAll()).object().value("daemon").toObject();
+        if (d.value("interval_ms").isDouble()) interval_->setValue(d.value("interval_ms").toInt());
+        if (d.value("reapply").isBool()) reapply_->setChecked(d.value("reapply").toBool());
+        const QJsonObject a = d.value("alarm").toObject();
+        alarmOn_->setChecked(!a.isEmpty());
+        if (!a.isEmpty()) {
+            alarmTemp_->setValue(a.value("temp_c").toInt());
+            alarmPl1_->setValue(a.value("pl1_w").toDouble());
+            alarmPl2_->setValue(a.value("pl2_w").toDouble());
+        }
+    }
+    reloadProfiles();
+    log(tr("Intel CPU detected. Nothing is written until you press Apply."));
+}
+
+QGroupBox *IntelTab::buildProfileBox() {
     auto *profBox = box(tr("Profile"), "box_purple");
     glyphs::title(profBox, "table");
     auto *pl = new QHBoxLayout(profBox);
@@ -132,8 +254,12 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
         profilediff::show(this, savedProfileNames(), [](const QString &name) { return profilediff::read(inteluv::profilesDir() + '/' + name + ".json"); }, {}, presetstorage::label);
     });
     pl->addWidget(compare);
-    top->addWidget(profBox, 1);
+    buttons_ << bSave << bDel;
+    for (auto *button : {bSave, bDel}) button->setProperty("requiresUnlock", true);
+    return profBox;
+}
 
+QGroupBox *IntelTab::buildGlobalBox() {
     auto *gBox = box(tr("Global"), "box_grey");
     glyphs::title(gBox, "sync");
     auto *gl = new QHBoxLayout(gBox);
@@ -168,14 +294,12 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     gl->addWidget(bRead);
     gl->addWidget(bProbe);
     gl->addWidget(bReset);
-    top->addWidget(gBox);
-    root->addLayout(top);
+    buttons_ << bRead << bReset << bProbe;
+    bProbe->setProperty("requiresUnlock", true);
+    return gBox;
+}
 
-    info_ = new QLabel(tr("Press <b>Read current</b> to query the CPU."));
-    info_->setTextFormat(Qt::RichText);
-    info_->setWordWrap(true);
-    root->addWidget(info_);
-
+QLayout *IntelTab::buildMonitorRow() {
     auto *monRow = new QHBoxLayout;
     monOn_ = new QCheckBox(tr("Live monitor"));
     monOn_->setToolTip(tr("Read the throttle reasons (IA32_THERM_STATUS), VCore\n"
@@ -184,7 +308,6 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     monLbl_->setTextFormat(Qt::RichText);
     monRow->addWidget(monOn_);
     monRow->addWidget(monLbl_, 1);
-    root->addLayout(monRow);
     monTimer_ = new QTimer(this);
     refreshrate::follow(monTimer_, refreshrate::Group::Processor, MONITOR_MS);
     connect(monTimer_, &QTimer::timeout, this, [this] { if (!pause_->skip()) pollMonitor(); });
@@ -196,14 +319,10 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
         if (limRun_) limRun_->setText(on ? tr("Stop counting") : tr("Start counting"));
         if (on && isVisible()) startMonitor(); else { stopMonitor(); monLbl_->clear(); }
     });
+    return monRow;
+}
 
-    auto *mid = new QHBoxLayout;
-    mid->setSpacing(5);
-    auto *left = new QVBoxLayout, *right = new QVBoxLayout;
-    left->setSpacing(6);
-    right->setSpacing(6);
-
-    // ── voltage ──
+QGroupBox *IntelTab::buildVoltageBox() {
     auto *vBox = box(tr("Voltage offsets  (OC mailbox, MSR 0x150)"), "box_yellow");
     glyphs::title(vBox, "offset");
     auto *vg = new QGridLayout(vBox);
@@ -263,9 +382,10 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     connect(domain, &QPushButton::clicked, this, &IntelTab::domainOverview);
     vg->addWidget(domain, planes.size() + 4, 0, 1, 3);
     vg->setRowStretch(planes.size() + 5, 1);
-    left->addWidget(vBox);
+    return vBox;
+}
 
-    // ── extras ──
+QGroupBox *IntelTab::buildExtrasBox() {
     auto *xBox = box(tr("Extras"), "box_purple");
     glyphs::title(xBox, "sliders");
     auto *xg = new QGridLayout(xBox);
@@ -316,9 +436,13 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     xg->addWidget(bTs, 6, 0, 1, 2);
     xg->setColumnStretch(1, 1);
     xg->setRowStretch(7, 1);  // rows stay together at the top when the box is as tall as its neighbour
-    left->addWidget(xBox);
+    buttons_ << bTs;
+    bTs->setProperty("requiresUnlock", true);
+    return xBox;
+}
 
-    // ── limit reasons ──
+/// Why the CPU ran slower than it could, the load of each CPU, and the trend.
+QGroupBox *IntelTab::buildReasonsBox() {
     auto *rBox = box(tr("Limit reasons  (MSR 0x64F / 0x6B0 / 0x6B1)"), "box_blue");
     glyphs::title(rBox, "limit");
     navigationtargets::mark(rBox, QStringLiteral("intel.reasons"), tr("Limit reasons"), QStringLiteral("throttle kısıtlama nedenleri"));
@@ -397,45 +521,57 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     csvOn_->setToolTip(tr("Append every live-monitor sample to a CSV file you choose (time, package/core W, package °C,\n"
                        "VCore, throttle flags). Pauses while this tab is hidden (no samples then); stops when unticked.\n"
                        "An existing file is appended to only if it is such a log."));
-    connect(csvOn_, &QCheckBox::toggled, this, [this](bool on) {
-        if (csv_) { csv_->close(); delete csv_; csv_ = nullptr; }
-        if (!on) return;
-        const QString path = QFileDialog::getSaveFileName(this, "CSV log", QDir::homePath() + "/centurion-intel-monitor.csv", "CSV (*.csv)");
-        auto *f = new QFile(path);
-        if (path.isEmpty() || !f->open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+    connect(csvOn_, &QCheckBox::toggled, this, &IntelTab::logToCsv);
+    rg->addWidget(csvOn_, rr, 0, 1, 4);
+    rg->setColumnStretch(0, 1);
+    return rBox;
+}
+
+void IntelTab::logToCsv(bool on) {
+    if (csv_) { csv_->close(); delete csv_; csv_ = nullptr; }
+    if (!on) return;
+    const QString path = QFileDialog::getSaveFileName(this, "CSV log", QDir::homePath() + "/centurion-intel-monitor.csv", "CSV (*.csv)");
+    auto *f = new QFile(path);
+    if (path.isEmpty() || !f->open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+        delete f;
+        QSignalBlocker b(csvOn_);
+        csvOn_->setChecked(false);
+        if (!path.isEmpty()) log(tr("Cannot open %1").arg(path), "err");
+        return;
+    }
+    static const QByteArray head = "time,package_w,core_w,package_c,vcore_mv,thermal,power,current\n";
+    if (f->size() > 0) {  // appending under another header would give a file with mixed columns
+        QFile r(path);
+        if (!r.open(QIODevice::ReadOnly) || r.readLine() != head) {
             delete f;
             QSignalBlocker b(csvOn_);
             csvOn_->setChecked(false);
-            if (!path.isEmpty()) log(tr("Cannot open %1").arg(path), "err");
+            log(tr("%1 is not a log of this format (different first line) — choose a new file").arg(path), "err");
             return;
         }
-        static const QByteArray head = "time,package_w,core_w,package_c,vcore_mv,thermal,power,current\n";
-        if (f->size() > 0) {  // appending under another header would give a file with mixed columns
-            QFile r(path);
-            if (!r.open(QIODevice::ReadOnly) || r.readLine() != head) {
-                delete f;
-                QSignalBlocker b(csvOn_);
-                csvOn_->setChecked(false);
-                log(tr("%1 is not a log of this format (different first line) — choose a new file").arg(path), "err");
-                return;
-            }
-        }
-        csv_ = f;
-        if (csv_->size() == 0) csv_->write(head);
-        log(tr("Logging live-monitor samples to %1").arg(path) + (monOn_->isChecked() ? QString() : tr(" (tick Live monitor to start sampling)")), "ok");
-    });
-    rg->addWidget(csvOn_, rr, 0, 1, 4);
-    rg->setColumnStretch(0, 1);
-    left->addWidget(rBox);
-    left->addStretch();
+    }
+    csv_ = f;
+    if (csv_->size() == 0) csv_->write(head);
+    log(tr("Logging live-monitor samples to %1").arg(path) + (monOn_->isChecked() ? QString() : tr(" (tick Live monitor to start sampling)")), "ok");
+}
 
-    // ── limits ──
+QGroupBox *IntelTab::buildLimitsBox() {
     auto *lBox = box(tr("Limits"), "box_blue");
     glyphs::title(lBox, "power");
     navigationtargets::mark(lBox, QStringLiteral("intel.limits"), tr("Limits"), QStringLiteral("PL1 PL2 ICCmax RAPL güç akım limitleri"));
     auto *lg = new QGridLayout(lBox);
     lg->setVerticalSpacing(3);
     int r = 0;
+    addCurrentAndTurboRows(lg, r);
+    addPowerRows(lg, r);
+    addFrequencyRows(lg, r);
+    lg->setColumnStretch(3, 1);
+    lg->setRowStretch(r, 1);
+    return lBox;
+}
+
+/// IccMax, the TCC offset and the turbo ratios. `r`: the next free row of the grid, as in the two below.
+void IntelTab::addCurrentAndTurboRows(QGridLayout *lg, int &r) {
     lg->addWidget(muted(tr("IccMax (A)")), r++, 0, 1, 4);
     for (const auto &[k, label] : QList<QPair<QString, QString>>{{"core", tr("Core")}, {"cache", tr("Cache")}, {"gpu", "iGPU"}}) {
         auto *on = new QCheckBox(label);
@@ -509,7 +645,9 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     lg->addWidget(groupsOn_, r, 0);
     lg->addLayout(grow, r++, 1, 1, 3);
     lg->addWidget(groupsCur_, r++, 1, 1, 3);
+}
 
+void IntelTab::addPowerRows(QGridLayout *lg, int &r) {
     lg->addWidget(muted(tr("Package power (MSR 0x610)")), r++, 0, 1, 4);
     auto mkPl = [&](const QString &label, double w, double s, const QString &tip) {
         PlRow p{new QCheckBox(label), dspin(1, 250, 1, 0, " W"), dspin(0, 1000, 0.5, 3, " s"), new QLabel("–")};
@@ -580,7 +718,19 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     plLock_ = muted(tr("On a Legion the EC re-programs PL1/PL2 on every platform-profile change — prefer the Firmware "
                     "Attributes tab (Custom) for lasting limits."));
     lg->addWidget(plLock_, r++, 0, 1, 4);
+}
 
+/// The hints this CPU takes, or the usual ones.
+static QStringList eppHints() {
+    QStringList eppList{"performance", "balance_performance", "default", "balance_power", "power"};
+    if (auto t = QFile("/sys/devices/system/cpu/cpufreq/policy0/energy_performance_available_preferences"); t.open(QIODevice::ReadOnly)) {
+        const QStringList a = QString::fromLatin1(t.readAll()).split(' ', Qt::SkipEmptyParts);
+        if (!a.isEmpty()) { eppList = a; for (QString &x : eppList) x = x.trimmed(); }
+    }
+    return eppList;
+}
+
+void IntelTab::addFrequencyRows(QGridLayout *lg, int &r) {
     lg->addWidget(muted(tr("Frequency (kernel drivers)")), r++, 0, 1, 4);
     auto mkRange = [&](QCheckBox *&on, QSpinBox *&lo, QSpinBox *&hi, QLabel *&cur, const QString &label,
                        int min, int max, const QString &suffix, const QString &tip) {
@@ -603,23 +753,16 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
             "100 MHz steps (the driver stores a ratio)."));
     uncMin_->setSingleStep(100);
     uncMax_->setSingleStep(100);
-    QStringList eppList{"performance", "balance_performance", "default", "balance_power", "power"};
-    if (auto t = QFile("/sys/devices/system/cpu/cpufreq/policy0/energy_performance_available_preferences"); t.open(QIODevice::ReadOnly)) {
-        const QStringList a = QString::fromLatin1(t.readAll()).split(' ', Qt::SkipEmptyParts);
-        if (!a.isEmpty()) { eppList = a; for (QString &x : eppList) x = x.trimmed(); }
-    }
     epp_ = new QComboBox;
     epp_->addItem(tr("untouched"));
-    epp_->addItems(eppList);
+    epp_->addItems(eppHints());
     epp_->setToolTip(tr("energy_performance_preference on every policy (ThrottleStop Speed Shift EPP). Not together with\n"
                      "EPP switching (hwphint), which writes the same files."));
     lg->addWidget(new QLabel("EPP"), r, 0);
     lg->addWidget(epp_, r++, 1, 1, 3);
-    lg->setColumnStretch(3, 1);
-    lg->setRowStretch(r, 1);
-    right->addWidget(lBox);
+}
 
-    // ── boot / daemon ──
+QGroupBox *IntelTab::buildDaemonBox() {
     auto *dBox = box(tr("Boot, resume && daemon"), "box_green");
     glyphs::title(dBox, "chip");
     navigationtargets::mark(dBox, QStringLiteral("intel.boot"), tr("Boot resume daemon"), QStringLiteral("açılış devam servis"));
@@ -660,7 +803,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     hwpCmp_ = new QComboBox; hwpCmp_->addItems({">", "<"});
     hwpWatts_ = dspin(0, 1000, 1, 1, " W");
     hwpWatts_->setValue(8);
-    const QStringList &epp = eppList;
+    const QStringList epp = eppHints();
     hwpLoadHint_ = new QComboBox; hwpLoadHint_->addItems(epp);
     hwpNormalHint_ = new QComboBox; hwpNormalHint_->addItems(epp);
     hwpLoadHint_->setCurrentText("performance");
@@ -717,67 +860,10 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
                         "(systemd: centurion-intel-uv-daemon.service). Without it, centurion-intel-uv applies once at boot and after resume.")), 9, 0, 1, 4);
     dg->setColumnStretch(3, 1);
     dg->setRowStretch(10, 1);
-    right->addWidget(dBox);
-    right->addStretch();
+    return dBox;
+}
 
-    if (theme::experimentalEnabled()) {
-        // Each task gets its own complete workspace. All controls are the
-        // original widgets; only their parent layout changes in Studio mode.
-        for (QWidget *w : {static_cast<QWidget *>(vBox), static_cast<QWidget *>(xBox),
-                           static_cast<QWidget *>(rBox), static_cast<QWidget *>(lBox),
-                           static_cast<QWidget *>(dBox)}) {
-            left->removeWidget(w);
-            right->removeWidget(w);
-        }
-        delete left;
-        delete right;
-        delete mid;
-        auto *work = new QTabWidget;
-        work->setObjectName(QStringLiteral("intelWorkflows"));
-        work->setDocumentMode(!theme::experimentalEnabled());
-        // Cards of one row share its height; spare page height goes to the bottom.
-        auto makePage = [work](const QString &label, const QList<QList<QWidget *>> &rows) {
-            auto *scroll = new QScrollArea;
-            scroll->setFrameShape(QFrame::NoFrame);
-            scroll->setWidgetResizable(true);
-            auto *page = new QWidget;
-            auto *grid = new QGridLayout(page);
-            grid->setContentsMargins(theme::GAP_XS, theme::GAP_S, theme::GAP_XS, theme::GAP_S);
-            grid->setHorizontalSpacing(8);
-            grid->setVerticalSpacing(8);
-            grid->setColumnStretch(0, 1);
-            grid->setColumnStretch(1, 1);
-            int r = 0;
-            for (const QList<QWidget *> &row : rows) {
-                for (QWidget *w : row) w->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // widths from the grid only
-                // Paired cards fill the row's height so both frames end on one line; their contents stay at the top.
-                for (QWidget *w : row) if (w->layout()) w->layout()->setAlignment(Qt::AlignTop);
-                if (row.size() == 1) grid->addWidget(row[0], r, 0, 1, 2, Qt::AlignTop);
-                else { grid->addWidget(row[0], r, 0); grid->addWidget(row[1], r, 1); }
-                ++r;
-            }
-            grid->setRowStretch(r, 1);
-            scroll->setWidget(page);
-            work->addTab(scroll, label);
-        };
-        makePage(tr("Voltage, safety && startup"), {{vBox, xBox}, {dBox}});
-        makePage(tr("Limits && throttling"), {{lBox, rBox}});
-        root->addWidget(work, 1);
-    } else {
-        mid->addLayout(left, 1);
-        mid->addLayout(right, 1);
-        auto *midHost = new QWidget;
-        midHost->setObjectName("intelMid");
-        midHost->setStyleSheet("#intelMid { background: transparent; }");
-        midHost->setLayout(mid);
-        auto *scroll = new QScrollArea;
-        scroll->setWidgetResizable(true);
-        scroll->setFrameShape(QFrame::NoFrame);
-        scroll->setWidget(midHost);
-        root->addWidget(scroll, 1);
-    }
-
-    // ── actions ──
+QGroupBox *IntelTab::buildActionsBox() {
     auto *aBox = box(tr("Apply"), "box_green");
     glyphs::title(aBox, "pulse");
     auto *al = new QHBoxLayout(aBox);
@@ -807,17 +893,12 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     al->addWidget(bClear);
     al->addWidget(bBoot);
     al->addWidget(bApply);
-    root->addWidget(aBox);
-    buttons_ = {bRead, bReset, bApply, bBoot, bClear, bTs, bProbe, bSave, bDel};
-    for (auto *button : {bApply, bBoot, bClear, bTs, bProbe, bSave, bDel}) button->setProperty("requiresUnlock", true);
-    auto refreshLock = [this, vBox, xBox, lBox, dBox](bool unlocked) {
-        for (auto *group : {vBox, xBox, lBox, dBox}) group->setEnabled(unlocked);
-        setBusy(busy_);
-    };
-    connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, refreshLock);
-    refreshLock(unlock::Manager::instance().unlocked());
-    setBusy(false);
+    buttons_ << bApply << bBoot << bClear;
+    for (auto *button : {bApply, bBoot, bClear}) button->setProperty("requiresUnlock", true);
+    return aBox;
+}
 
+QGroupBox *IntelTab::buildLogBox() {
     auto *logBox = box(tr("Output / Log"), "box_grey");
     glyphs::title(logBox, "terminal");
     auto *ll = new QVBoxLayout(logBox);
@@ -829,31 +910,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     log_->setMaximumHeight(90);
     ll->addWidget(log_);
     logBox->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-    aBox->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-    if (theme::experimentalEnabled()) {
-        root->addWidget(experimentalui::disclosure(tr("ACTIVITY LOG  ·  MSR operations"), logBox));
-    }
-    root->addWidget(logBox, 0);
-
-    // Their ranges and starting values come from the CPU (PL4/PP0 would otherwise start at 1 W, the
-    // C-state limit at 0): tickable once Read current has filled them (showStatus enables them).
-    for (QCheckBox *c : {pl4On_, pp0On_, perfOn_, uncOn_, cstOn_}) c->setEnabled(false);
-    // Daemon settings of the stored boot file (world-readable): saveBoot writes them back from these
-    // widgets, so they must start from the stored values, not the defaults.
-    if (QFile f(QString::fromLatin1(BOOT_FILE)); f.open(QIODevice::ReadOnly)) {
-        const QJsonObject d = QJsonDocument::fromJson(f.readAll()).object().value("daemon").toObject();
-        if (d.value("interval_ms").isDouble()) interval_->setValue(d.value("interval_ms").toInt());
-        if (d.value("reapply").isBool()) reapply_->setChecked(d.value("reapply").toBool());
-        const QJsonObject a = d.value("alarm").toObject();
-        alarmOn_->setChecked(!a.isEmpty());
-        if (!a.isEmpty()) {
-            alarmTemp_->setValue(a.value("temp_c").toInt());
-            alarmPl1_->setValue(a.value("pl1_w").toDouble());
-            alarmPl2_->setValue(a.value("pl2_w").toDouble());
-        }
-    }
-    reloadProfiles();
-    log(tr("Intel CPU detected. Nothing is written until you press Apply."));
+    return logBox;
 }
 
 void IntelTab::showEvent(QShowEvent *e) {
@@ -1133,39 +1190,19 @@ void IntelTab::importThrottleStop() {
 void IntelTab::importThrottleStopFile(const QString &path, int idx) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly) || f.size() > 1024 * 1024) { log(tr("Cannot read %1").arg(path), "err"); return; }
-    // Same parse as intel_uv::parse_throttlestop / undervolt.py: [ThrottleStop] FIVRVoltage{plane}{profile}=hex.
-    const QStringList keys{"core", "gpu", "cache", "uncore", "analogio"};  // plane index order
     const bool wasLinked = link_->isChecked();
     link_->setChecked(false);  // both planes verbatim, then re-link
-    bool inSec = false;
-    int n = 0;
-    for (const QString &raw : QString::fromUtf8(f.readAll()).split('\n')) {
-        const QString l = raw.trimmed();
-        if (l.startsWith('[')) { inSec = l.compare("[ThrottleStop]", Qt::CaseInsensitive) == 0; continue; }
-        const int eq = l.indexOf('=');
-        if (!inSec || eq < 0) continue;
-        const QString k = l.left(eq).trimmed();
-        for (int plane = 0; plane < keys.size(); ++plane) {
-            if (k.compare(QStringLiteral("FIVRVoltage%1%2").arg(plane).arg(idx), Qt::CaseInsensitive) != 0) continue;
-            QString hex = l.mid(eq + 1).trimmed();
-            if (hex.startsWith("0x", Qt::CaseInsensitive)) hex = hex.mid(2);
-            bool okh = false;
-            const quint64 v = hex.toULongLong(&okh, 16);
-            if (!okh || v == 0) continue;
-            int t = int(((v & 0xFFFFFFFFull) >> 21) & 0x7FF);
-            if (t >= 0x400) t -= 0x800;
-            const double mv = qRound(t / 1.024 * 10.0) / 10.0;
-            double set = mv;
-            for (Row &r : volt_) if (r.key == keys[plane]) { setPresent(r, true); r.on->setChecked(true); r.val->setValue(mv); set = r.val->value(); }
-            if (qAbs(set - mv) < 0.06) log(QStringLiteral("ThrottleStop %1 → %2 mV").arg(keys[plane]).arg(mv, 0, 'f', 1));
-            else log(tr("ThrottleStop %1: %2 mV is outside the range allowed here, entered as %3 mV").arg(keys[plane])
-                         .arg(mv, 0, 'f', 1).arg(set, 0, 'f', 1), "warn");
-            ++n;
-        }
+    const auto offsets = throttlestop::parse(QString::fromUtf8(f.readAll()), idx);
+    for (const auto &[plane, mv] : offsets) {
+        double set = mv;
+        for (Row &r : volt_) if (r.key == plane) { setPresent(r, true); r.on->setChecked(true); r.val->setValue(mv); set = r.val->value(); }
+        if (qAbs(set - mv) < 0.06) log(QStringLiteral("ThrottleStop %1 → %2 mV").arg(plane).arg(mv, 0, 'f', 1));
+        else log(tr("ThrottleStop %1: %2 mV is outside the range allowed here, entered as %3 mV").arg(plane)
+                     .arg(mv, 0, 'f', 1).arg(set, 0, 'f', 1), "warn");
     }
     link_->setChecked(wasLinked && volt_[0].on->isChecked() == volt_[1].on->isChecked() && volt_[0].val->value() == volt_[1].val->value());
-    if (n && !status_.isEmpty()) renderStatus();
-    if (!n) log(tr("No non-zero FIVRVoltage entries for profile %1 in %2").arg(idx).arg(path), "err");
+    if (!offsets.isEmpty() && !status_.isEmpty()) renderStatus();
+    if (offsets.isEmpty()) log(tr("No non-zero FIVRVoltage entries for profile %1 in %2").arg(idx).arg(path), "err");
     else log(tr("Imported — review the values, then Apply."), "ok");
 }
 
@@ -1228,9 +1265,7 @@ void IntelTab::stopMonitor() {
 
 void IntelTab::startMonitorStream() {
     if (monStream_) return;
-    QString pkexec;
-    for (const char *c : {"/usr/bin/pkexec", "/bin/pkexec"})
-        if (QFileInfo(QString::fromLatin1(c)).isFile()) { pkexec = QString::fromLatin1(c); break; }
+    const QString pkexec = privileged::pkexecPath();
     if (pkexec.isEmpty() || !QFileInfo(helperPath()).isFile()) { monStreamFailed_ = true; startMonitor(); return; }
     // Parented to the app, not the tab: once pkexec has exec'd the root helper
     // we cannot kill it (EPERM), and a QProcess destructor would block the GUI
@@ -1595,10 +1630,13 @@ void IntelTab::showStatus(const QJsonObject &s) {
     log(tr("Values read from the CPU."), "ok");
 }
 
+/// The box's own state: on a locked page every isEnabled() is false.
+static bool available(const QWidget *w) {
+    return w->isEnabledTo(w->parentWidget());
+}
+
 void IntelTab::renderStatus() {
     const QJsonObject s = status_, wanted = currentProfile();
-    // The box's own state: on a locked page every isEnabled() is false.
-    const auto available = [](const QWidget *w) { return w->isEnabledTo(w->parentWidget()); };
     QStringList bits;
     if (hardwareUnknown_) bits << QStringLiteral("<span style='color:%1'><b>%2</b></span>").arg(QLatin1String(theme::DANGER), unknownText().toHtmlEscaped());
     const QJsonObject cpu = s.value("cpu").toObject();
@@ -1616,6 +1654,35 @@ void IntelTab::renderStatus() {
         bits << (kw.value("tcc").toBool() ? tr("PL1/PL2 and the TCC offset are written through the kernel's own drivers instead.")
                                           : tr("PL1/PL2 are written through the kernel's own driver instead."));
 
+    renderVoltages(s);
+    renderIccMax(s);
+    renderTemperature(s);
+    renderTurbo(s);
+    renderFrequency(s);
+    renderPower(s);
+    renderPlatform(s);
+
+    // BIOS toggles: OC Lock is a plain MSR bit; undervolt protection needs the write probe.
+    const QJsonObject oc = s.value("oc_lock").toObject();
+    if (oc.contains("locked"))
+        bits << (oc.value("locked").toBool()
+            ? tr("<span style='color:%1'><b>OC Lock: ON</b> (BIOS \"Overclocking Lock\", MSR 0x194 bit 20) — "
+                             "voltage offsets cannot be changed until it is disabled in the BIOS.</span>").arg(theme::DANGER)
+            : tr("<span style='color:%1'><b>OC Lock: off</b></span> (MSR 0x194 %2)").arg(theme::OK, oc.value("raw").toString()));
+    else if (oc.contains("error"))
+        bits << tr("OC Lock: unreadable (%1)").arg(oc.value("error").toString().toHtmlEscaped());
+    if (uvLock_)
+        bits << (*uvLock_ ? tr("<span style='color:%1'><b>Undervolt: LOCKED</b> by the BIOS (write test rejected — "
+                                           "Undervolt Protection / CVE-2019-11157).</span>").arg(theme::DANGER)
+                          : tr("<span style='color:%1'><b>Undervolt: unlocked</b></span> (write test accepted).").arg(theme::OK));
+    else
+        bits << tr("Undervolt protection: not tested — press <b>Test UV lock</b> (a 1 mV write, restored).");
+    info_->setText(bits.join("<br>"));
+    if (const QStringList gone = leftOut(wanted, currentProfile()); !gone.isEmpty())
+        log(tr("Not available on this CPU now (locked or not supported), left out: %1").arg(gone.join(QStringLiteral(", "))), "warn");
+}
+
+void IntelTab::renderVoltages(const QJsonObject &s) {
     // This CPU's floor (intel_uv::uv_floor_mv): -200 mV, -50 mV on Core Ultra. The helper refuses anything deeper.
     if (s.contains("uv_floor_mv")) {
         const double floor = std::max(UV_MIN, s.value("uv_floor_mv").toDouble(UV_MIN));
@@ -1643,6 +1710,9 @@ void IntelTab::renderStatus() {
     noPlanes_->setVisible(!anyPlane);
     link_->setVisible(anyPlane);
     for (QWidget *w : planeInfo_) w->setVisible(anyPlane);
+}
+
+void IntelTab::renderIccMax(const QJsonObject &s) {
     const QJsonObject ic = s.value("iccmax").toObject();
     for (Row &r : icc_) {
         const QJsonObject o = ic.value(r.key).toObject();
@@ -1655,6 +1725,9 @@ void IntelTab::renderStatus() {
         // Pre-fill the editor with the stock limit so ticking the box never lowers it by accident.
         if (o.contains("amps") && !r.on->isChecked()) r.val->setValue(o.value("amps").toDouble());
     }
+}
+
+void IntelTab::renderTemperature(const QJsonObject &s) {
     const QJsonObject t = s.value("temp").toObject();
     if (t.contains("tjmax")) {
         tjCur_->setText(QStringLiteral("%1 − %2 = %3 °C").arg(t.value("tjmax").toInt()).arg(t.value("offset").toInt()).arg(t.value("target").toInt()));
@@ -1665,6 +1738,9 @@ void IntelTab::renderStatus() {
         tjOn_->setEnabled(t.value("programmable").toBool(true) && !tccLocked);
         if (!available(tjOn_)) tjOn_->setChecked(false);
     } else tjCur_->setText(tr("n/a"));
+}
+
+void IntelTab::renderTurbo(const QJsonObject &s) {
     const QJsonObject turboSt = s.value("turbo_ratio").toObject();
     if (turboSt.contains("current_max")) {
         const int base = turboSt.value("base").toInt(), stock = turboSt.value("stock_max").toInt(), cur = turboSt.value("current_max").toInt();
@@ -1700,6 +1776,10 @@ void IntelTab::renderStatus() {
     groupsCur_->setText(gtext.isEmpty() ? tr("n/a") : tr("now/stock: %1").arg(gtext.join("  ")));
     groupsOn_->setEnabled(turboSt.value("programmable").toBool() && !gtext.isEmpty());
     if (!available(groupsOn_)) groupsOn_->setChecked(false);
+}
+
+/// Speed Shift, the ring, C1E and the package C-state.
+void IntelTab::renderFrequency(const QJsonObject &s) {
     const QJsonObject hs = s.value("hwp").toObject();
     perfCur_->setText(hs.value("max_pct").isDouble() ? tr("now %1–%2 %").arg(hs.value("min_pct").toInt()).arg(hs.value("max_pct").toInt())
                                                      : tr("n/a"));
@@ -1735,6 +1815,9 @@ void IntelTab::renderStatus() {
         cstOn_->setEnabled(!locked);
         if (locked) cstOn_->setChecked(false);
     } else cstCur_->setText(tr("n/a"));
+}
+
+void IntelTab::renderPower(const QJsonObject &s) {
     const QJsonObject pw = s.value("power").toObject();
     auto term = [](const QJsonObject &o) {
         return QStringLiteral("%1 W · %2 s%3").arg(o.value("watts").toDouble(), 0, 'f', 1).arg(o.value("seconds").toDouble(), 0, 'g', 4)
@@ -1785,7 +1868,10 @@ void IntelTab::renderStatus() {
         if (!ok) on->setChecked(false);
         else if (!on->isChecked() && o.value("watts").toDouble() >= 1) sp->setValue(o.value("watts").toDouble());
     }
+}
 
+/// BD PROCHOT and cTDP.
+void IntelTab::renderPlatform(const QJsonObject &s) {
     const QJsonObject bd = s.value("bdprochot").toObject();
     if (bd.contains("enabled")) bdprochot_->setToolTip(bdprochot_->toolTip().section("\n\n", 0, 0) + "\n\n" +
                                                      (bd.value("enabled").toBool() ? tr("Now: enabled") : tr("Now: disabled")));
@@ -1796,25 +1882,6 @@ void IntelTab::renderStatus() {
     if (ctOk) for (int lvl = 0; lvl < 3; ++lvl)
         if (auto *m = qobject_cast<QStandardItemModel *>(ctdp_->model())) m->item(lvl + 1)->setEnabled(lvl <= ct.value("levels").toInt());
     if (ct.value("current").isDouble()) ctdp_->setItemText(0, tr("untouched (now %1)").arg(ct.value("current").toInt()));
-
-    // BIOS toggles: OC Lock is a plain MSR bit; undervolt protection needs the write probe.
-    const QJsonObject oc = s.value("oc_lock").toObject();
-    if (oc.contains("locked"))
-        bits << (oc.value("locked").toBool()
-            ? tr("<span style='color:%1'><b>OC Lock: ON</b> (BIOS \"Overclocking Lock\", MSR 0x194 bit 20) — "
-                             "voltage offsets cannot be changed until it is disabled in the BIOS.</span>").arg(theme::DANGER)
-            : tr("<span style='color:%1'><b>OC Lock: off</b></span> (MSR 0x194 %2)").arg(theme::OK, oc.value("raw").toString()));
-    else if (oc.contains("error"))
-        bits << tr("OC Lock: unreadable (%1)").arg(oc.value("error").toString().toHtmlEscaped());
-    if (uvLock_)
-        bits << (*uvLock_ ? tr("<span style='color:%1'><b>Undervolt: LOCKED</b> by the BIOS (write test rejected — "
-                                           "Undervolt Protection / CVE-2019-11157).</span>").arg(theme::DANGER)
-                          : tr("<span style='color:%1'><b>Undervolt: unlocked</b></span> (write test accepted).").arg(theme::OK));
-    else
-        bits << tr("Undervolt protection: not tested — press <b>Test UV lock</b> (a 1 mV write, restored).");
-    info_->setText(bits.join("<br>"));
-    if (const QStringList gone = leftOut(wanted, currentProfile()); !gone.isEmpty())
-        log(tr("Not available on this CPU now (locked or not supported), left out: %1").arg(gone.join(QStringLiteral(", "))), "warn");
 }
 
 // ── public (tray / game mode) ───────────────────────────────────────────────

@@ -175,10 +175,13 @@ assert 'QIcon themePreviewIcon(const QString &id);' in header
 assert 'theme::themePreviewIcon(id)' in ui
 assert 'themeBox->setIconSize(' in ui
 assert ui.count('theme::applyLivePreference(*qApp, id)') == 2
+ui += (root / 'gui/src/appearancedialogs.cpp').read_text()
+assert ui.count('theme::applyLivePreference(') == 2
 assert 'theme::applyLiveCustomPreference(*qApp, readColors())' in ui
 assert 'Restart Centurion now to apply' not in ui
 assert 's.setAtomicSyncRequired(true)' in src
-assert 'QSettings::UserScope' in src
+assert 'return guisettings::open();' in src
+assert 'QSettings::UserScope' in (root / 'gui/src/guisettings.h').read_text()
 assert 'if (!knownPalette(id)) return false;' in src
 assert 'textOnAccent()' in src and 'static bool lightTheme()' in src
 assert 'p.setColor(QPalette::HighlightedText, textOnAccent())' in src

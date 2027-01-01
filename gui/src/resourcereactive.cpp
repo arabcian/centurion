@@ -1,4 +1,5 @@
 #include "resourcereactive.h"
+#include "guisettings.h"
 #include "pageparts.h"
 #include "glyphs.h"
 #include "lightingaccess.h"
@@ -304,7 +305,7 @@ constexpr auto SensorGraphKey = "lighting/sensor_graph";
 constexpr auto LayoutKey = "lighting/lamp_layout";
 
 QSettings guiSettings() {
-    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    return guisettings::open();
 }
 
 // Calls `tick` every `ms` only while `page` can be seen, and once at once when it appears.

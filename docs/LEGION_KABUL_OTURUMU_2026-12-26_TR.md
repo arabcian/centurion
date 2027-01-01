@@ -260,7 +260,7 @@ Koda ve commit'lere bakıldı; "koda girdi" donanımda doğrulandı demek değil
 | Ryzen RC-01–RC-28 | Koda girdi. Donanım kabulü kaldı (bölüm 3) |
 | Aydınlatma E-01–E-19, L-1 renk farkı ölçütü | Efektler `5ea3580` ve `ea0fbdf` ile yeniden yazıldı; eski ölçüt artık bu efektleri anlatmıyor. D-7 yeterli |
 | Küçültülmüş pencere (P-4) | `8908cef` ile sayfalar okumayı bırakıyor. Ölçüm kaldı (6.3) |
-| Intel undervolt | Üçüncü tur simülasyonla geçti (`docs/qa/intel-uv-2026-12-26`). 255HX ister, bu oturumda yok |
+| Intel undervolt | Üçüncü tur simülasyonla geçti (`docs/archive.tar.xz` içinde `docs/qa/intel-uv-2026-12-26`). 255HX ister, bu oturumda yok |
 | P-2 (HealthTab'ı geç kurmak) | Açık; 6.5'in sonucunu ve sizin kararınızı bekliyor |
 | Autotune, kalibrasyon, paketleme | Bu oturumun dışında |
 

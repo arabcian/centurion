@@ -92,14 +92,9 @@ fn worker(cpus: &[usize], refs: &[u64], until: Instant, t0: Instant, sh: &Shared
 
 pub fn run(a: &Args) -> i32 {
     let firsts: Vec<usize> = topo::cores().iter().map(|c| c.cpus[0]).collect();
-    let tested = match &a.cpus {
-        Some(l) => {
-            if let Some(bad) = l.iter().find(|c| !firsts.contains(c)) {
-                return end("init_failed", 0.0, 0, 0, &[], &format!("CPU {bad} is not the first online CPU of a core"));
-            }
-            l.clone()
-        }
-        None => firsts.clone(),
+    let tested = match tested_cores(a.cpus.as_deref(), &firsts) {
+        Ok(l) => l,
+        Err(e) => return end("init_failed", 0.0, 0, 0, &[], &e),
     };
     if tested.len() < 2 { return end("init_failed", 0.0, 0, 0, &[], "--load hop needs at least two cores"); }
     let mut cand = tested.clone();
@@ -139,13 +134,7 @@ pub fn run(a: &Args) -> i32 {
     let n = tested.len();
     emit(&json!({"ev": "hops", "t": secs(t0), "hops": hp.hops.load(Ordering::Relaxed), "sweeps": hp.sweeps.load(Ordering::Relaxed),
                  "pairs": n * (n - 1)}));
-    let (errors, chunks, t) = (sh.errors.load(Ordering::Relaxed), sh.chunks.load(Ordering::Relaxed), secs(t0));
-    let mut failed = p.failed;
-    failed.sort_unstable();
-    if errors > 0 { end("fail", t, chunks, errors, &failed, "wrong results") }
-    else if STOP.load(Ordering::SeqCst) { end("stopped", t, chunks, 0, &[], "stopped") }
-    else if let Some(issue) = incomplete { end("init_failed", t, chunks, 0, &[], &issue) }
-    else { end("pass", t, chunks, 0, &[], "") }
+    finish(&sh, p, t0, incomplete)
 }
 
 #[cfg(test)]

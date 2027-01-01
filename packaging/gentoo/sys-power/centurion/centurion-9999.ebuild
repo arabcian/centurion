@@ -262,7 +262,7 @@ src_install() {
 	dobin "${r}"/{nvcurve,centurion-gamemode,centurion-intel-uv,centurion-autotune,centurion-calibrate,centurion-display,centurion-export,centurion-cooltest,centurion-gpustress,centurion-cpustress}
 	use netguard && dobin "${r}"/centurion-netguard
 	_centurion_subst packaging/centurion-safe-mode "${T}"/centurion-safe-mode
-	dobin "${T}"/centurion-safe-mode
+	dobin "${T}"/centurion-safe-mode packaging/centurion-purge
 	# Hardware report: the script and the monitor it starts stay side by side.
 	exeinto /usr/libexec/centurion/collect
 	doexe lpm-collect.sh centurion-monitor.py
@@ -311,7 +311,7 @@ src_install() {
 
 	keepdir /etc/nvcurve/profiles
 
-	dodoc README.md NOTICE DISCLAIMER.md docs/{HANDBOOK,TECHNICAL,AUTOTUNE,AUTOTUNE_ESTIMATES,HEALTH_CENTER_FEATURES,HEALTH_DIAGNOSTICS,RYZEN_TRIALS}.md
+	dodoc README.md NOTICE DISCLAIMER.md docs/{HANDBOOK,TUTORIAL,TUTORIAL_TR,TECHNICAL,AUTOTUNE,AUTOTUNE_ESTIMATES,HEALTH_CENTER_FEATURES,HEALTH_DIAGNOSTICS,RYZEN_TRIALS}.md
 }
 
 pkg_prerm() {
@@ -373,4 +373,15 @@ pkg_postinst() {
 pkg_postrm() {
 	xdg_pkg_postrm
 	udev_reload
+
+	if [[ -z ${REPLACED_BY_VERSION} ]]; then
+		elog "Removed. Left in place (delete by hand; centurion-purge, run before the removal, lets you choose):"
+		elog "  /etc/centurion, /etc/nvcurve   presets, boot profiles, network guard rules, GPU curves"
+		elog "  /var/lib/centurion             BIOS memory-timing backups (AodSetupRpl-*: keep these), calibration,"
+		elog "                                 boot history, kernel logs of crashes, data used per program and day"
+		elog "  /var/log/centurion             write log, network guard and connection logs"
+		elog "  /var/cache/centurion           probed values"
+		elog "  per user: ~/.config/centurion, ~/.config/ryzen-curve-optimizer, ~/.local/state/centurion,"
+		elog "            ~/.local/share/centurion, ~/.cache/centurion (settings, Health, process and game history)"
+	fi
 }

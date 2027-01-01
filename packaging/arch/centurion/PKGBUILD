@@ -92,7 +92,7 @@ package() {
   # OpenRC scripts are of no use on Arch.
   rm -r "$pkgdir/etc/init.d"
   install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md NOTICE DISCLAIMER.md \
-    docs/{HANDBOOK,TECHNICAL,AUTOTUNE,AUTOTUNE_ESTIMATES,HEALTH_CENTER_FEATURES,HEALTH_DIAGNOSTICS,RYZEN_TRIALS}.md
+    docs/{HANDBOOK,TUTORIAL,TUTORIAL_TR,TECHNICAL,AUTOTUNE,AUTOTUNE_ESTIMATES,HEALTH_CENTER_FEATURES,HEALTH_DIAGNOSTICS,RYZEN_TRIALS}.md
   # The bundled heading fonts.
   install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" gui/data/fonts/OFL-*.txt
 }

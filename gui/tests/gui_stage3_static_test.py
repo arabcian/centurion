@@ -2,8 +2,9 @@
 """Stage 3 source contracts, not a substitute for compiled/native GUI tests."""
 import unittest
 from pathlib import Path
+from sourcebody import whole
 R=Path(__file__).resolve().parents[1]/'src'
-def src(n): return (R/n).read_text()
+def src(n): return whole(R/n)
 class Stage3(unittest.TestCase):
     def test_filter_does_not_mutate_report(self):
         s=src('diagreportview.cpp')
@@ -51,8 +52,8 @@ class Stage3(unittest.TestCase):
         self.assertIn('r.tables << blocks',s)
         self.assertIn('r.tables << modesTable',s)
         self.assertNotIn('QIODevice::WriteOnly',s)
-        p=src('systemdiagnostics.cpp').split('Report pcieLinks(',1)[1].split('// ── S07',1)[0]
-        self.assertIn('pciAddress.match(parent).hasMatch()',p)
+        p=src('systemdiagnostics.cpp').split('// ── S04',1)[1].split('// ── S07',1)[0]
+        self.assertIn('p.known = isPciAddress(p.address) && devicePath(root, sysfs) == p.path',p)
         self.assertIn('r.tables << topology',p)
         self.assertNotIn('QIODevice::WriteOnly',p)
     def test_boot_selection_stays_in_filter(self):

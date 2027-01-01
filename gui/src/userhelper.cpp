@@ -76,8 +76,7 @@ void runProgram(const QString &exe, const QStringList &args, const QJsonObject &
         if (state->reported) return;
         if (!state->abortReason.isEmpty()) { finish(failure(state->abortReason)); return; }
         if (status != QProcess::NormalExit) { finish(failure(QStringLiteral("helper crashed"))); return; }
-        const auto out = state->out.trimmed();
-        const auto reply = QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object();
+        const auto reply = lastJsonLine(state->out);
         if (!reply.value(QStringLiteral("ok")).isBool()) { finish(failure(QStringLiteral("invalid helper reply"))); return; }
         if (code != 0 && reply.value(QStringLiteral("ok")).toBool()) { finish(failure(QStringLiteral("helper reported success but exited unsuccessfully"))); return; }
         finish(reply);

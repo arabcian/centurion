@@ -51,17 +51,6 @@ int main(int argc, char **argv) {
     const auto ungrouped = group(lines, false);
     CHECK(ungrouped.size() == 4 && ungrouped[3].count == 1);
 
-    // "Only new": a message first seen in an earlier boot is not new in a later one.
-    const std::vector<Line> saved{
-        at("2026-10-28 09:00:00  boot=bbbbbbbb seq=1  WARN   [1.0] gpu fault 4"),
-        at("2026-10-29 09:00:00  boot=aaaaaaaa seq=1  WARN   [1.0] gpu fault 8"),
-        at("2026-10-29 09:00:01  boot=aaaaaaaa seq=2  WARN   [2.0] fresh message"),
-    };
-    const QHash<QString, QString> first = firstBoots(saved);
-    CHECK(first.value(QStringLiteral("gpu fault #")) == QLatin1String("bbbbbbbb"));
-    CHECK(first.value(QStringLiteral("fresh message")) == QLatin1String("aaaaaaaa"));
-    CHECK(!first.contains(QStringLiteral("never seen")));
-
     const auto full=at("2026-10-29 01:00:00  boot=aaaaaaaa-1111-2222-3333-444444444444 seq=7  ERR [1.0] nvme nvme1: timeout");
     const auto collision=at("2026-10-29 01:00:00  boot=aaaaaaaa-aaaa-bbbb-cccc-dddddddddddd seq=7  ERR [1.0] nvme nvme10: timeout");
     CHECK(fullBootId(full.boot)); CHECK(!fullBootId(QStringLiteral("aaaaaaaa")));

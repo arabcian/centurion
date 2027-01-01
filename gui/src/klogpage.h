@@ -47,7 +47,7 @@ protected:
 private:
     void capture();
     void drainKmsg();
-    void onReply(const QJsonObject &r, bool viaRoot);
+    void onReply(const QJsonObject &r);
     bool persist(const QJsonArray &records, const QString &bootId);
     void render();
     void renderVisibleLog();

@@ -15,7 +15,7 @@ DESTDIR=$root PREFIX=/usr LIBEXEC=/usr/libexec/centurion UNITDIR=/usr/lib/system
     UDEVDIR=/usr/lib/udev/rules.d SYSTEMD_SLEEP=/usr/lib/systemd/system-sleep \
     POLKIT_RULESDIR=/usr/share/polkit-1/rules.d bash packaging/install-files.sh
 rm -r "$root/etc/init.d"  # OpenRC
-install -D -m 0644 -t "$root/usr/share/doc/centurion" README.md NOTICE DISCLAIMER.md docs/HANDBOOK.md docs/TECHNICAL.md docs/AUTOTUNE.md docs/AUTOTUNE_ESTIMATES.md docs/HEALTH_CENTER_FEATURES.md docs/HEALTH_DIAGNOSTICS.md docs/RYZEN_TRIALS.md gui/data/fonts/OFL-*.txt
+install -D -m 0644 -t "$root/usr/share/doc/centurion" README.md NOTICE DISCLAIMER.md docs/HANDBOOK.md docs/TUTORIAL.md docs/TUTORIAL_TR.md docs/TECHNICAL.md docs/AUTOTUNE.md docs/AUTOTUNE_ESTIMATES.md docs/HEALTH_CENTER_FEATURES.md docs/HEALTH_DIAGNOSTICS.md docs/RYZEN_TRIALS.md gui/data/fonts/OFL-*.txt
 install -m 0644 LICENSE "$root/usr/share/doc/centurion/copyright"
 chmod -R go-w "$root"
 

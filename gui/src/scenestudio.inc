@@ -1,9 +1,6 @@
 // Part of scenes.cpp. All actions stay in the existing, serial transaction queue.
 static QStringList studioMode(const Scene &s) {
-    static const QRegularExpression format(QStringLiteral("^([0-9]{3,5})x([0-9]{3,5})@([0-9]{2,3}(?:[.][0-9]{1,4})?)$"));
-    const auto m = format.match(s.studio.value("mode").toString());
-    if (!m.hasMatch()) return {};
-    return {m.captured(1), m.captured(2), m.captured(3)};
+    return scenepolicy::displayMode(s.studio.value("mode").toString());
 }
 
 static QList<QStringList> panelActions(const Scene &s) {
@@ -40,7 +37,7 @@ void SceneEngine::launchCommand(const QString &cmd, QJsonObject req, bool gameBl
     helper("tune-helper", req, [this, argv, gameBlocks, id = transactionId_, done](bool ok, const QString &m) mutable {
         if (!ok) { done(false, tr("command not approved: %1").arg(m)); return; }
         if (transactionId_ != id || readObject(stateFile()).value("scene_generation").toString() != id
-            || (gameBlocks && (gameSessions() || gameStarting() || gameSceneActive()))) {
+            || (gameBlocks && gameOwnsMachine())) {
             done(false, tr("scene ownership changed before launch; command not started")); return;
         }
         const auto program = argv.takeFirst();
@@ -65,154 +62,173 @@ void SceneEngine::enqueueHook(const QString &phase, const QString &cmd) {
     steps_.append({"Hook · " + phase, std::move(step), phase == "before"});
 }
 
-void SceneEngine::enqueueChecks(const Scene &s, QString before) {
-    if (!s.platformProfile.isEmpty() || !s.firmware.isEmpty()) {
-        addStep("Live verification", [this, s](Done done) {
-            QStringList errors, verified, unknown;
-            const auto current = pp::currentProfile(pp::primaryHandler());
-            if (!s.platformProfile.isEmpty()) {
-                if (!current || current->isEmpty()) errors << tr("profile unreadable");
-                else if (*current != s.platformProfile) errors << tr("profile now %1").arg(*current);
-                else verified << *current;
-            }
-            if (!s.firmware.isEmpty()) {
-                QMap<QString, int> values;
-                for (const auto &a : FwattrTab::discover())
-                    if (a.ranged && !a.viaWmi()) values.insert(a.name, a.current);
-                for (auto it = s.firmware.begin(); it != s.firmware.end(); ++it) {
-                    if (!values.contains(it.key())) unknown << it.key();
-                    else if (values.value(it.key()) != it.value()) errors << tr("%1 differs").arg(it.key());
-                    else verified << it.key();
-                }
-            }
-            QStringList report = errors;
-            if (!verified.isEmpty()) report << tr("confirmed: %1").arg(verified.join(", "));
-            if (!unknown.isEmpty()) report << tr("unverified: %1").arg(unknown.join(", "));
-            if (errors.isEmpty()) {
-                QStringList confirmed{"Power profile"};
-                if (unknown.isEmpty()) confirmed << "Firmware limits";
-                else stepDisposition_ = "partly_verified";
-                confirmSteps(confirmed);
-            }
-            done(errors.isEmpty(), report.join(" · "));
-        });
+/// Why a recovery step must leave the machine as it is; `game` names what a game stands in the way of.
+static QString recoveryHeld(const QString &game) {
+    if (gameOwnsMachine()) return game;
+    if (calibrationHold()) return SceneEngine::tr("Calibration is active");
+    if (privileged::coSearchActive()) return SceneEngine::tr("Curve search is active");
+    return {};
+}
+
+void SceneEngine::verifyPower(const Scene &s, Done done) {
+    QStringList errors, verified, unknown;
+    const auto current = pp::currentProfile(pp::primaryHandler());
+    if (!s.platformProfile.isEmpty()) {
+        if (!current || current->isEmpty()) errors << tr("profile unreadable");
+        else if (*current != s.platformProfile) errors << tr("profile now %1").arg(*current);
+        else verified << *current;
     }
-    if (s.fanFullSpeed >= 0) addStep("Fan readback", [this, want = s.fanFullSpeed](Done done) {
-        privileged::runUntilExit(privileged::helperPath("legion-profile-helper"), QJsonObject{{"fan_fullspeed", "get"}}, this,
-            [this,want,done](const privileged::Result &r) {
-                const auto on = r.json.value("on");
-                bool match = r.ok() && on.isBool() && on.toBool() == bool(want);
-                if (match) confirmSteps({"Fan boost", "Fan boost check"});
-                done(match, match ? tr("confirmed") : tr("different or unavailable"));
-            });
-    });
-    if (!panelActions(s).isEmpty()) addStep("Display readback", [this,s](Done done) {
-        userhelper::runProgram(displayTool(), {"list"}, {}, this, [this,s,done](const QJsonObject &r) {
-            if (!r.value("ok").toBool()) { done(false,tr("display unavailable")); return; }
-            QStringList mismatch;
-            const auto mode = studioMode(s);
-            const double hz = mode.isEmpty() ? s.refresh : mode.last().toDouble();
-            if (hz > 0 && std::abs(r.value("current").toDouble(-1) - hz) > 0.6) mismatch << tr("refresh");
-            if (!mode.isEmpty()) {
-                bool found = false;
-                for (const auto &v : r.value("modes").toArray()) {
-                    const auto m = v.toObject();
-                    if (m.value("current").toBool() && m.value("width").toInt() == mode[0].toInt()
-                        && m.value("height").toInt() == mode[1].toInt()) found = true;
-                }
-                if (!found) mismatch << tr("resolution");
+    if (!s.firmware.isEmpty()) {
+        QMap<QString, int> values;
+        for (const auto &a : FwattrTab::discover())
+            if (a.ranged && !a.viaWmi()) values.insert(a.name, a.current);
+        for (auto it = s.firmware.begin(); it != s.firmware.end(); ++it) {
+            if (!values.contains(it.key())) unknown << it.key();
+            else if (values.value(it.key()) != it.value()) errors << tr("%1 differs").arg(it.key());
+            else verified << it.key();
+        }
+    }
+    QStringList report = errors;
+    if (!verified.isEmpty()) report << tr("confirmed: %1").arg(verified.join(", "));
+    if (!unknown.isEmpty()) report << tr("unverified: %1").arg(unknown.join(", "));
+    if (errors.isEmpty()) {
+        QStringList confirmed{"Power profile"};
+        if (unknown.isEmpty()) confirmed << "Firmware limits";
+        else stepDisposition_ = "partly_verified";
+        confirmSteps(confirmed);
+    }
+    done(errors.isEmpty(), report.join(" · "));
+}
+
+void SceneEngine::verifyFan(bool want, Done done) {
+    privileged::runUntilExit(privileged::helperPath("legion-profile-helper"), QJsonObject{{"fan_fullspeed", "get"}}, this,
+        [this,want,done](const privileged::Result &r) {
+            const auto on = r.json.value("on");
+            bool match = r.ok() && on.isBool() && on.toBool() == want;
+            if (match) confirmSteps({"Fan boost", "Fan boost check"});
+            done(match, match ? tr("confirmed") : tr("different or unavailable"));
+        });
+}
+
+void SceneEngine::verifyDisplay(const Scene &s, Done done) {
+    userhelper::runProgram(displayTool(), {"list"}, {}, this, [this,s,done](const QJsonObject &r) {
+        if (!r.value("ok").toBool()) { done(false,tr("display unavailable")); return; }
+        QStringList mismatch;
+        const auto mode = studioMode(s);
+        const double hz = mode.isEmpty() ? s.refresh : mode.last().toDouble();
+        if (hz > 0 && std::abs(r.value("current").toDouble(-1) - hz) > 0.6) mismatch << tr("refresh");
+        if (!mode.isEmpty()) {
+            bool found = false;
+            for (const auto &v : r.value("modes").toArray()) {
+                const auto m = v.toObject();
+                if (m.value("current").toBool() && m.value("width").toInt() == mode[0].toInt()
+                    && m.value("height").toInt() == mode[1].toInt()) found = true;
             }
-            if (s.studio.contains("scale") && std::abs(r.value("scale").toDouble(-1) - s.studio.value("scale").toDouble()) > 0.01)
-                mismatch << tr("scale");
-            if (s.studio.contains("hdr") && (!r.value("hdr").isBool() || r.value("hdr").toBool() != (s.studio.value("hdr") == "on")))
-                mismatch << tr("HDR");
-            // centurion-display reads the color profile source from kscreen-doctor -o; older tools may not show it.
-            const auto color = s.studio.value("colorProfile").toString();
-            const auto source = r.value("color_profile_source").toString();
-            const bool wantColor = color == "edid" || color == "srgb";
-            const bool colorUnread = wantColor && source.isEmpty();
-            if (wantColor && !colorUnread && source.compare(color, Qt::CaseInsensitive) != 0) mismatch << tr("color source");
-            QString msg = mismatch.isEmpty() ? tr("readable fields match") : tr("different or unavailable: %1").arg(mismatch.join(", "));
-            if (colorUnread) msg += tr(" · color source unverified");
-            if (mismatch.isEmpty()) {
-                QStringList confirmed{"Display", "Display · set-mode", "Display · set-scale", "Display · set-hdr"};
-                if (!colorUnread) confirmed << "Display · set-color-profile";
-                else stepDisposition_ = "partly_verified";
-                confirmSteps(confirmed);
-            }
-            done(mismatch.isEmpty(), msg);
-        }, 30000);
+            if (!found) mismatch << tr("resolution");
+        }
+        if (s.studio.contains("scale") && std::abs(r.value("scale").toDouble(-1) - s.studio.value("scale").toDouble()) > 0.01)
+            mismatch << tr("scale");
+        if (s.studio.contains("hdr") && (!r.value("hdr").isBool() || r.value("hdr").toBool() != (s.studio.value("hdr") == "on")))
+            mismatch << tr("HDR");
+        // centurion-display reads the color profile source from kscreen-doctor -o; older tools may not show it.
+        const auto color = s.studio.value("colorProfile").toString();
+        const auto source = r.value("color_profile_source").toString();
+        const bool wantColor = color == "edid" || color == "srgb";
+        const bool colorUnread = wantColor && source.isEmpty();
+        if (wantColor && !colorUnread && source.compare(color, Qt::CaseInsensitive) != 0) mismatch << tr("color source");
+        QString msg = mismatch.isEmpty() ? tr("readable fields match") : tr("different or unavailable: %1").arg(mismatch.join(", "));
+        if (colorUnread) msg += tr(" · color source unverified");
+        if (mismatch.isEmpty()) {
+            QStringList confirmed{"Display", "Display · set-mode", "Display · set-scale", "Display · set-hdr"};
+            if (!colorUnread) confirmed << "Display · set-color-profile";
+            else stepDisposition_ = "partly_verified";
+            confirmSteps(confirmed);
+        }
+        done(mismatch.isEmpty(), msg);
+    }, 30000);
+}
+
+void SceneEngine::verifyBrightness(int want, Done done) {
+    userhelper::runProgram(displayTool(), {"brightness"}, {}, this, [this,want,done](const QJsonObject &r) {
+        int pct = r.value("percent").toInt(-100);
+        if (r.value("ok").toBool() && std::abs(want-pct) <= 1) confirmSteps({"Screen brightness"});
+        done(r.value("ok").toBool() && std::abs(want-pct) <= 1, pct < 0 ? tr("unavailable") : QString::number(pct) + "%");
+    },30000);
+}
+
+/// Back to the power profile `before` this scene, unless something else changed or owns it by now.
+void SceneEngine::recoverPower(const QString &before, const QString &want, Done done) {
+    if (!recoveryNeeded_) { stepDisposition_ = "not_needed"; done(true,{}); return; }
+    // Keep the pending choice until finish() records why it was cancelled.
+    expectedProfile_.clear();
+    auto h = pp::primaryHandler();
+    const auto current = pp::currentProfile(h);
+    if (current == before) {
+        stepDisposition_ = "not_needed";
+        done(true,tr("Previous power profile is already active"));
+        return;
+    }
+    QString reason;
+    if (const auto held = recoveryHeld(tr("Game owns the power profile")); !held.isEmpty()) reason = held;
+    else if (!current || current->isEmpty()) reason = tr("Cannot read the current power profile");
+    else if (*current != want) reason = tr("Profile changed externally to %1 (expected %2)").arg(*current,want);
+    else if (pp::tlpManagesProfile()) reason = tr("TLP manages the power profile");
+    else if (!pp::VALID_PROFILES.contains(before)) reason = tr("Unrecognized previous profile: %1").arg(before);
+    if (!reason.isEmpty()) {
+        stepDisposition_ = "recovery_held";
+        done(true,reason);
+        return;
+    }
+    QJsonObject req{{"profile",before},{"expect",want}};
+    if (h) req["handler"] = h->node;
+    privileged::runUntilExit(privileged::helperPath("legion-profile-helper"),req,this,[this,before,h,done](const privileged::Result &r) {
+        bool restored = r.ok() && pp::currentProfile(h) == before;
+        if (restored) Q_EMIT win_->home()->profileChanged(before);
+        done(restored, restored ? tr("previous power profile restored") : tr("restore unconfirmed"));
     });
-    if (s.screenBrightness > 0) addSoftStep("Brightness readback", [this,want=s.screenBrightness](Done done) {
-        userhelper::runProgram(displayTool(), {"brightness"}, {}, this, [this,want,done](const QJsonObject &r) {
-            int pct = r.value("percent").toInt(-100);
-            if (r.value("ok").toBool() && std::abs(want-pct) <= 1) confirmSteps({"Screen brightness"});
-            done(r.value("ok").toBool() && std::abs(want-pct) <= 1, pct < 0 ? tr("unavailable") : QString::number(pct) + "%");
-        },30000);
-    });
+}
+
+void SceneEngine::recoverBrightness(int want, Done done) {
+    if (!recoveryNeeded_ || previousBrightness_ == want) {
+        stepDisposition_ = "not_needed"; done(true,{}); return;
+    }
+    if (previousBrightness_ < 1 || previousBrightness_ > 100 || brightnessDevice_.isEmpty()) {
+        stepDisposition_ = "recovery_held"; done(true,tr("No brightness restore point")); return;
+    }
+    userhelper::runProgram(displayTool(), {"brightness"}, {}, this, [this,want,done](const QJsonObject &r) {
+        QString reason;
+        if (const auto held = recoveryHeld(tr("Game is active")); !held.isEmpty()) reason = held;
+        else if (readObject(stateFile()).value("scene_generation").toString() != transactionId_)
+            reason = tr("Another scene has taken over");
+        else if (!r.value("ok").toBool()) reason = tr("Cannot read screen brightness");
+        else if (r.value("device").toString() != brightnessDevice_) reason = tr("Backlight device changed");
+        else if (std::abs(r.value("percent").toInt(-100)-want) > 1) reason = tr("Screen brightness changed externally");
+        if (!reason.isEmpty()) {
+            stepDisposition_ = "recovery_held";
+            done(true,reason);
+            return;
+        }
+        userhelper::runProgram(displayTool(), {"set-brightness",QString::number(previousBrightness_)}, {}, this,
+            [done](const QJsonObject &reply) { done(reply.value("ok").toBool(),tr("restore request")); },30000);
+    },30000);
+}
+
+void SceneEngine::enqueueChecks(const Scene &s, QString before) {
+    if (!s.platformProfile.isEmpty() || !s.firmware.isEmpty())
+        addStep("Live verification", [this, s](Done done) { verifyPower(s, std::move(done)); });
+    if (s.fanFullSpeed >= 0)
+        addStep("Fan readback", [this, want = s.fanFullSpeed != 0](Done done) { verifyFan(want, std::move(done)); });
+    if (!panelActions(s).isEmpty())
+        addStep("Display readback", [this, s](Done done) { verifyDisplay(s, std::move(done)); });
+    if (s.screenBrightness > 0)
+        addSoftStep("Brightness readback", [this, want = s.screenBrightness](Done done) { verifyBrightness(want, std::move(done)); });
     enqueueHook("after", s.studio.value("after").toString());
     if (trigger_ == "stack restore" || trigger_ == "workload restore" || trigger_ == scenepolicy::ruleReturnTrigger())
         enqueueHook("restore", s.studio.value("restore").toString());
     if (s.studio.value("recover").toBool() && !before.isEmpty() && !s.platformProfile.isEmpty() && before != s.platformProfile)
-        addStep("Power recovery", [this,before,want=s.platformProfile](Done done) {
-            if (!recoveryNeeded_) { stepDisposition_ = "not_needed"; done(true,{}); return; }
-            // Keep the pending choice until finish() records why it was cancelled.
-            expectedProfile_.clear();
-            auto h = pp::primaryHandler();
-            const auto current = pp::currentProfile(h);
-            if (current == before) {
-                stepDisposition_ = "not_needed";
-                done(true,tr("Previous power profile is already active"));
-                return;
-            }
-            QString reason;
-            if (gameSessions() || gameStarting() || gameSceneActive()) reason = tr("Game owns the power profile");
-            else if (calibrationHold()) reason = tr("Calibration is active");
-            else if (privileged::coSearchActive()) reason = tr("Curve search is active");
-            else if (!current || current->isEmpty()) reason = tr("Cannot read the current power profile");
-            else if (*current != want) reason = tr("Profile changed externally to %1 (expected %2)").arg(*current,want);
-            else if (pp::tlpManagesProfile()) reason = tr("TLP manages the power profile");
-            else if (!pp::VALID_PROFILES.contains(before)) reason = tr("Unrecognized previous profile: %1").arg(before);
-            if (!reason.isEmpty()) {
-                stepDisposition_ = "recovery_held";
-                done(true,reason);
-                return;
-            }
-            QJsonObject req{{"profile",before},{"expect",want}};
-            if (h) req["handler"] = h->node;
-            privileged::runUntilExit(privileged::helperPath("legion-profile-helper"),req,this,[this,before,h,done](const privileged::Result &r) {
-                bool restored = r.ok() && pp::currentProfile(h) == before;
-                if (restored) Q_EMIT win_->home()->profileChanged(before);
-                done(restored, restored ? tr("previous power profile restored") : tr("restore unconfirmed"));
-            });
-        });
+        addStep("Power recovery", [this, before, want = s.platformProfile](Done done) { recoverPower(before, want, std::move(done)); });
     if (s.studio.value("recover").toBool() && s.screenBrightness > 0)
-        addStep("Brightness recovery", [this,want=s.screenBrightness](Done done) {
-            if (!recoveryNeeded_ || previousBrightness_ == want) {
-                stepDisposition_ = "not_needed"; done(true,{}); return;
-            }
-            if (previousBrightness_ < 1 || previousBrightness_ > 100 || brightnessDevice_.isEmpty()) {
-                stepDisposition_ = "recovery_held"; done(true,tr("No brightness restore point")); return;
-            }
-            userhelper::runProgram(displayTool(), {"brightness"}, {}, this, [this,want,done](const QJsonObject &r) {
-                QString reason;
-                if (gameSessions() || gameStarting() || gameSceneActive()) reason = tr("Game is active");
-                else if (calibrationHold()) reason = tr("Calibration is active");
-                else if (privileged::coSearchActive()) reason = tr("Curve search is active");
-                else if (readObject(stateFile()).value("scene_generation").toString() != transactionId_)
-                    reason = tr("Another scene has taken over");
-                else if (!r.value("ok").toBool()) reason = tr("Cannot read screen brightness");
-                else if (r.value("device").toString() != brightnessDevice_) reason = tr("Backlight device changed");
-                else if (std::abs(r.value("percent").toInt(-100)-want) > 1) reason = tr("Screen brightness changed externally");
-                if (!reason.isEmpty()) {
-                    stepDisposition_ = "recovery_held";
-                    done(true,reason);
-                    return;
-                }
-                userhelper::runProgram(displayTool(), {"set-brightness",QString::number(previousBrightness_)}, {}, this,
-                    [done](const QJsonObject &reply) { done(reply.value("ok").toBool(),tr("restore request")); },30000);
-            },30000);
-        });
+        addStep("Brightness recovery", [this, want = s.screenBrightness](Done done) { recoverBrightness(want, std::move(done)); });
     enqueueHook("failure", s.studio.value("failure").toString());
 }
 
@@ -310,7 +326,7 @@ void SceneEngine::commitStudio(const QString &previous, bool success) {
 void SceneEngine::pushScene(const QString &name) {
     auto state = readObject(stateFile());
     const QString gen = state.value("scene_generation").toString();
-    if (operationActive() || gameSessions() || gameStarting() || gameSceneActive() || calibrationHold() || gen.isEmpty()
+    if (operationActive() || gameOwnsMachine() || calibrationHold() || gen.isEmpty()
         || !validName(state.value("active").toString()) || active() == name || stack_.size() >= 16) {
         Q_EMIT finished({},false,{tr("Temporary scene needs an idle, different active scene (maximum depth 16)")}); return;
     }
@@ -319,7 +335,7 @@ void SceneEngine::pushScene(const QString &name) {
 }
 
 void SceneEngine::popScene() {
-    if (operationActive() || gameSessions() || gameStarting() || gameSceneActive() || calibrationHold()
+    if (operationActive() || gameOwnsMachine() || calibrationHold()
         || (stack_.isEmpty() && workloadBase_.isEmpty())
         || readObject(stateFile()).value("scene_generation").toString() != stackGeneration_) {
         Q_EMIT finished({},false,{tr("No owned temporary scene to restore")}); return;
@@ -344,7 +360,7 @@ bool SceneEngine::policyAllowed() const {
     return !operationActive() && !auto_.paused && !startupPending_ && !loginAfterCalibration_
         && !flapHold_ && !candidate_ && pending_.isEmpty()
         && !privileged::coSearchActive() && !calibrationHold() && bootGuardReason().isEmpty()
-        && loginGuardReason().isEmpty() && !gameSessions() && !gameStarting() && !gameSceneActive()
+        && loginGuardReason().isEmpty() && !gameOwnsMachine()
         && onAc().value_or(false) && !partialBlocksPolicy(state)
         && state.value("scene_generation").toString() == activeGeneration_;
 }

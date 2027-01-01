@@ -127,6 +127,8 @@ private:
     experimentalui::TemperaturePlot *temperaturePlot_ = nullptr;
     std::shared_ptr<experimentalui::TemperatureLog> temperatureLog_;
     std::function<void()> temperatureSummary_;  ///< the numbers over the open chart
+    class TemperatureMonitor *monitor_ = nullptr;
+    void showMonitor();
     void rebuild();
     // GPU mode (MUX): read once on first show, switched through legion-gpu-helper.
     void readGpuMode();

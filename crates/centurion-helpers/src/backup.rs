@@ -67,14 +67,30 @@ pub(crate) const MOUNT_POINTS: &[(&str, u32)] = &[("proc", 0o755), ("sys", 0o755
 pub const CONFIG_FORMAT: &str = "centurion-config-backup";
 const MANIFEST: &str = "Centurion-BACKUP.json";
 /// Root-owned Centurion state saved in a configuration backup (relative to /).
-const SYS_CENTURION: &[&str] = &["etc/centurion", "etc/nvcurve", "var/lib/centurion",
-    "etc/modprobe.d/zz-centurion-nvidia.conf"];
+const SYS_CENTURION: &[&str] = &["etc/centurion", NVCURVE, "var/lib/centurion", NVIDIA_CONF];
 const SYS_CENTURION_LOGS: &[&str] = &["var/log/centurion"];
-/// /var/lib/centurion files worth restoring; the rest (boot guard
-/// state, boot-default snapshot, pending GPU mode) belongs to the boot it was made in.
 /// /etc/centurion files a restore may write (everything the helpers keep there); anything else in an archive is skipped.
 pub(crate) const ETC_RESTORE: &[&str] = &["tune-boot.json", "intel-uv-boot.json", "netguard.json", "wakeup.json", "dgpu-awake", "wireless-pm-lock"];
+/// /var/lib/centurion files worth restoring; the rest (boot guard
+/// state, boot-default snapshot, pending GPU mode) belongs to the boot it was made in.
 pub(crate) const VARLIB_RESTORE: &[&str] = &["signature.json", "calibration.json", "outcomes.json", "io-probe.json", "wmae-verified.json"];
+/// The directories whose files a root restore installs, in this order, relative to /: these names, or with None any
+/// file with a safe name.
+const ROOT_RESTORE: &[(&str, Option<&[&str]>)] = &[("etc/centurion", Some(ETC_RESTORE)), ("etc/centurion/presets", None),
+    (NVCURVE, Some(&["config.json"])), ("etc/nvcurve/profiles", None), ("var/lib/centurion", Some(VARLIB_RESTORE))];
+const NVCURVE: &str = "etc/nvcurve";
+/// Read for its managed options, never copied.
+const NVIDIA_CONF: &str = "etc/modprobe.d/zz-centurion-nvidia.conf";
+
+/// Whether config_restore_root takes this file of the archive's system section (path relative to /).
+fn restorable(path: &str) -> bool {
+    path == NVIDIA_CONF || ROOT_RESTORE.iter().any(|(dir, only)| {
+        path.strip_prefix(dir).and_then(|p| p.strip_prefix('/')).is_some_and(|name| match only {
+            Some(names) => names.contains(&name),
+            None => !name.contains('/') && safe_name(std::ffi::OsStr::new(name)).is_some(),
+        })
+    })
+}
 // "System profile": how this installation is put together, reference only — `distro::PROFILE_COMMON` plus
 // `distro::profile_paths(family)`. Left out: `distro::PROFILE_SKIP` (Portage's / pacman's GnuPG homes, which
 // hold private keys and agent sockets, and repository credentials).
@@ -89,6 +105,11 @@ static PGIDS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 
 fn kill_all(sig: libc::c_int) {
     for &p in PGIDS.lock().unwrap_or_else(|e| e.into_inner()).iter() { unsafe { libc::kill(-p, sig); } }
+}
+/// A stage could not be started: end the ones that run.
+fn kill_and_wait(kids: &mut [Child]) {
+    kill_all(libc::SIGKILL);
+    for k in kids { let _ = k.wait(); }
 }
 fn cancelled() -> bool { CANCEL.load(Ordering::Relaxed) }
 
@@ -111,21 +132,28 @@ fn tool(name: &str) -> Option<PathBuf> {
         .find(|p| if is_root() { crate::trusted_path(p) } else { p.is_file() })
 }
 
-fn command(path: &Path, low_priority: bool) -> Command {
+/// The name and environment every child gets.
+fn bare_command(path: &Path) -> Command {
     let mut c = Command::new(path);
     // argv[0] = bare name: tar prefixes its messages with it ("tar: …"), which is
     // how the readers tell messages from member names.
     if let Some(n) = path.file_name() { c.arg0(n); }
-    c.env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").env("LC_ALL", "C").process_group(0);
-    if low_priority {
-        unsafe {
-            c.pre_exec(|| {
-                libc::setpriority(libc::PRIO_PROCESS as _, 0, 19);
-                libc::syscall(libc::SYS_ioprio_set, 1, 0, (2 << 13) | 7);  // best-effort, lowest level
-                Ok(())
-            });
-        }
+    c.env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").env("LC_ALL", "C");
+    c
+}
+
+/// Runs in the child between fork and exec: system calls only.
+fn lower_priority() {
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS as _, 0, 19);
+        libc::syscall(libc::SYS_ioprio_set, 1, 0, (2 << 13) | 7);  // best-effort, lowest level
     }
+}
+
+fn command(path: &Path, low_priority: bool) -> Command {
+    let mut c = bare_command(path);
+    c.process_group(0);
+    if low_priority { unsafe { c.pre_exec(|| { lower_priority(); Ok(()) }); } }
     c
 }
 
@@ -473,16 +501,11 @@ fn age_command(age: &Path, low: bool, decrypt: bool, recipient: Option<&str>, ke
 /// Like `command`, but the child gets a session of its own with `tty` as its controlling terminal — age opens
 /// /dev/tty for the passphrase. setsid also makes it a process group leader, so the cancel still reaches it.
 fn command_tty(path: &Path, low_priority: bool, tty: RawFd) -> Command {
-    let mut c = Command::new(path);
-    if let Some(n) = path.file_name() { c.arg0(n); }
-    c.env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").env("LC_ALL", "C");
+    let mut c = bare_command(path);
     unsafe {
         c.pre_exec(move || {
             if libc::setsid() < 0 || libc::ioctl(tty, libc::TIOCSCTTY as _, 0) < 0 { return Err(std::io::Error::last_os_error()); }
-            if low_priority {
-                libc::setpriority(libc::PRIO_PROCESS as _, 0, 19);
-                libc::syscall(libc::SYS_ioprio_set, 1, 0, (2 << 13) | 7);
-            }
+            if low_priority { lower_priority(); }
             Ok(())
         });
     }
@@ -547,7 +570,7 @@ fn chain_tip(dir: &Path, enc: &Enc) -> (Option<Tip>, bool) {
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
         let p = e.path();
-        if !is_image_name(&n) || !fs::symlink_metadata(snar_of(&p)).is_ok_and(|m| m.is_file()) { continue; }
+        if !is_image_name(&n) || !fs::symlink_metadata(snar_of(&p)).is_ok_and(|m| m.is_file()) || known_bad(&p) { continue; }
         let Some(info) = read_info(&p) else { continue };
         let (Some(level), Some(chain)) = (info["level"].as_u64(), info["chain"].as_str()) else { continue };
         any = true;
@@ -584,18 +607,25 @@ fn continues(tip: &Tip, enc: &Enc, key: Option<&Key>, rules: &Value) -> Result<O
 /// {"op":"system_backup","dest_dir":"/…","compressor":"pigz|zstd|xz","level":6,"threads":0,
 ///  "include_home":false,"excludes":[…],"low_priority":true,"verify":true,"keep":0,"incremental":false,
 ///  "recipient":"age1…" | "passphrase":"…", "identity":"AGE-SECRET-KEY-1…" (only to verify a recipient image)}
+/// An image that is not encrypted, on a filesystem that cannot keep it from other users: nothing is written and the
+/// answer has "needs_confirm"; the same request with "confirm_readable": true writes it anyway.
 pub fn system_backup(req: &Value) -> Value {
     match system_backup_inner(req) { Ok(v) => v, Err(e) => fail(e) }
 }
 
-fn system_backup_inner(req: &Value) -> Result<Value, String> {
-    let dest = abs_dir(&req["dest_dir"], "dest_dir")?;
-    let tar = tool("tar").ok_or("tar is not installed")?;
+/// Whether other users cannot read this file: some filesystems (FAT, exFAT) ignore the 0600 it was created with.
+fn owner_only(f: &File) -> std::io::Result<bool> {
+    let m = f.metadata()?;
+    Ok(m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o077 == 0)
+}
+
+/// The compressor's path, its arguments and the file name ending of what it writes.
+fn compressor_of(req: &Value) -> Result<(PathBuf, Vec<String>, &'static str), String> {
     let level = req["level"].as_i64();
     let threads = req["threads"].as_u64().filter(|&t| (1..=256).contains(&t))
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get() as u64));
     let lvl = |lo: i64, hi: i64, def: i64| level.filter(|l| (lo..=hi).contains(l)).unwrap_or(def);
-    let (comp_path, comp_args, ext): (PathBuf, Vec<String>, &str) = match req["compressor"].as_str().unwrap_or("pigz") {
+    Ok(match req["compressor"].as_str().unwrap_or("pigz") {
         "pigz" | "gzip" => match tool("pigz") {
             Some(p) => (p, vec![format!("-p{threads}"), format!("-{}", lvl(1, 9, 6))], "gz"),
             None => (tool("gzip").ok_or("neither pigz nor gzip is installed")?, vec![format!("-{}", lvl(1, 9, 6))], "gz"),
@@ -604,130 +634,69 @@ fn system_backup_inner(req: &Value) -> Result<Value, String> {
                    vec![format!("-T{threads}"), format!("-{}", lvl(1, 19, 3)), "-q".into()], "zst"),
         "xz" => (tool("xz").ok_or("xz is not installed")?, vec![format!("-T{threads}"), format!("-{}", lvl(0, 9, 6))], "xz"),
         o => return Err(format!("unknown compressor: {o}")),
-    };
-    let recipient = recipient_of(req)?;
-    let key = key_of(req)?;
-    let enc = match (&recipient, &key) {
-        (Some(_), Some(Key::Passphrase(_))) => return Err("choose a public key or a passphrase, not both".into()),
-        (Some(r), _) => Enc::Recipient(r.clone()),
-        (None, Some(Key::Passphrase(_))) => Enc::Passphrase,
-        (None, _) => Enc::None,
-    };
-    let age = if enc != Enc::None { Some(tool("age").ok_or("age is not installed (needed to encrypt the image)")?) } else { None };
-    let mut excludes: Vec<String> = match req["excludes"].as_array() {
+    })
+}
+
+/// The request's exclude patterns, or this distribution's list.
+fn excludes_of(req: &Value) -> Result<Vec<String>, String> {
+    Ok(match req["excludes"].as_array() {
         Some(a) => {
             if a.len() > 128 { return Err("too many exclude patterns".into()); }
             a.iter().map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 512 && !s.contains(['\0', '\n']))
                 .map(str::to_owned).ok_or_else(|| "invalid exclude pattern".to_string())).collect::<Result<_, _>>()?
         }
         None => crate::distro::image_excludes(crate::distro::this_family()).iter().map(|s| s.to_string()).collect(),
-    };
-    // What decides the image's contents (before the per-run entries below): kept in the sidecar, compared by
-    // the next increment. Order-insensitive.
-    let rules = {
-        let mut sorted = excludes.clone();
-        sorted.sort();
-        sorted.dedup();
-        json!({"excludes": sorted, "include_home": req["include_home"].as_bool().unwrap_or(false)})
-    };
-    if !req["include_home"].as_bool().unwrap_or(false) { excludes.push(HOME_EXCLUDE.into()); }
-    let low = req["low_priority"].as_bool().unwrap_or(true);
-    // Swap files in use: gigabytes of meaningless pages, whatever the list says.
-    let mut swap_notes: Vec<String> = Vec::new();
-    for f in crate::distro::swap_files(&fs::read_to_string("/proc/swaps").unwrap_or_default()) {
-        swap_notes.push(format!("swap file {f} left out (in use as swap)"));
-        excludes.push(literal(Path::new(&f)));
-    }
+    })
+}
 
-    if free_bytes(&dest).is_some_and(|f| f < 1 << 30) {
-        return Err(format!("less than 1 GiB free in {}", dest.display()));
-    }
-    // An increment continues from the snapshot of the newest image, when the chain allows it (see `continues`).
-    let mut notes: Vec<String> = swap_notes;
-    let tip = if req["incremental"].as_bool().unwrap_or(false) {
-        match chain_tip(&dest, &enc) {
-            (Some(t), _) => match continues(&t, &enc, key.as_ref(), &rules)? { None => Some(t), Some(n) => { notes.push(n); None } },
-            (None, true) => { notes.push(format!("a new full image: the earlier images here were made another way (this one is {})", enc.label())); None }
-            (None, false) => { notes.push("no earlier image with a snapshot here: this one is the full image of a new chain".into()); None }
-        }
-    } else { None };
-    let level_out = tip.as_ref().map_or(0, |t| t.level + 1);
-    let st = stamp();
-    let ext_full = format!("tar.{ext}{}", if age.is_some() { ".age" } else { "" });
-    let mut stem = if level_out == 0 { format!("backup-{}", st.date) } else { format!("backup-{}_{}-i{level_out}", st.date, st.time) };
-    if level_out == 0 && dest.join(format!("{stem}.{ext_full}")).exists() { stem = format!("backup-{}_{}", st.date, st.time); }
-    let name = format!("{stem}.{ext_full}");
-    let chain = tip.as_ref().map_or_else(|| name.clone(), |t| t.chain.clone());
-    let fin = dest.join(&name);
-    let partial = dest.join(format!("{name}.partial"));
-    let snar_fin = snar_of(&fin);
-    let snar_part = snar_fin.with_file_name(format!(".{}.partial", snar_fin.file_name().unwrap_or_default().to_string_lossy()));
-    if age.is_some() {
-        crate::secure_dir("/var/lib/centurion")?;
-        crate::secure_dir(PRIVATE_SNAR)?;
-        let _ = fs::set_permissions(PRIVATE_SNAR, fs::Permissions::from_mode(0o700));  // even the image names stay private
-    }
-    // The archive must not swallow itself, its snapshot, the older images next to it or the private snapshots.
-    excludes.push(literal(&fin));
-    excludes.push(literal(&partial));
-    excludes.push(literal(&snar_fin));
-    excludes.push(literal(&snar_part));
-    excludes.push(format!("{}/backup-*.tar.*", literal(&dest).trim_end_matches('/')));
-    excludes.push(format!("{PRIVATE_SNAR}/*"));
+/// A file being written: removed on drop until it is kept (`true`).
+struct Partial<'a>(&'a Path, bool);
+impl Drop for Partial<'_> { fn drop(&mut self) { if !self.1 { let _ = fs::remove_file(self.0); } } }
 
-    let out = fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&partial)
-        .map_err(|e| format!("{}: {e}", partial.display()))?;
-    struct Partial<'a>(&'a Path, bool);
-    impl Drop for Partial<'_> { fn drop(&mut self) { if !self.1 { let _ = fs::remove_file(self.0); } } }
-    let mut guard = Partial(&partial, false);
-    let mut snap = Partial(&snar_part, false);
-    let _ = fs::remove_file(&snar_part);  // a leftover from a crashed run would make this a wrong increment
+/// The new image's snapshot file: empty for a full image, a copy of the tip's for an increment.
+fn start_snapshot(snar_part: &Path, tip: Option<&Tip>) -> Result<File, String> {
+    let _ = fs::remove_file(snar_part);  // a leftover from a crashed run would make this a wrong increment
     // The folder may be the user's: the snapshot is created here once (no symlink followed) and from then on
     // reached only through this descriptor, never by name, so a link planted later cannot redirect root's writes.
     let mut snap_file = fs::OpenOptions::new().read(true).write(true).create_new(true).mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&snar_part)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(snar_part)
         .map_err(|e| format!("{}: {e}", snar_part.display()))?;
-    if let Some(t) = &tip {
+    if let Some(t) = tip {
         let mut from = open_root_snar(&t.snar).map_err(|e| format!("{}: {e}", t.snar.display()))?;
         std::io::copy(&mut from, &mut snap_file).map_err(|e| format!("{}: {e}", t.snar.display()))?;
     }
+    Ok(snap_file)
+}
 
-    let mut tc = command(&tar, low);
-    tc.current_dir("/").args(["--acls", "--xattrs", "--xattrs-include=*", "--ignore-failed-read"]);
-    // GNU tar's snapshot: empty = a full dump (and it is written); a snapshot = only what changed since it.
-    // tar opens it through this process's descriptor (it rewrites the file in place).
-    tc.arg(format!("--listed-incremental=/proc/{}/fd/{}", std::process::id(), snap_file.as_raw_fd()));
-    for e in &excludes { tc.arg(format!("--exclude={e}")); }
-    tc.args(["-cvpf", "-", "/"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let pipe = format!("{} {}{}", comp_path.display(), comp_args.join(" "), match &enc {
-        Enc::None => String::new(), Enc::Recipient(r) => format!(" | age -r {r}"), Enc::Passphrase => " | age -p".into() });
-    crate::emit(&json!({"event": "start", "phase": "backup", "archive": fin, "excludes": excludes, "level": level_out, "notes": notes,
-                        "command": format!("tar --acls --xattrs --xattrs-include='*' --listed-incremental=… --exclude=… -cpf - / | {pipe}")}));
+struct ImageRun { prog: Arc<Progress>, status: i32, started: Instant }
+
+/// `tar | compressor [| age]` into `out`. The answer's status is tar's.
+fn run_image(tc: Command, (comp_path, comp_args): (&Path, &[String]), age: Option<&Path>, recipient: Option<&str>, key: Option<&Key>,
+             low: bool, out: &File) -> Result<ImageRun, String> {
     let mut t = spawn(tc, "tar")?;
     let prog = Arc::new(Progress::default());
     let mut readers = vec![reader(t.stderr.take().unwrap(), prog.clone(), true)];
-    let mut cc = command(&comp_path, low);
-    cc.args(&comp_args).stdin(Stdio::from(t.stdout.take().unwrap())).stderr(Stdio::piped())
+    let mut cc = command(comp_path, low);
+    cc.args(comp_args).stdin(Stdio::from(t.stdout.take().unwrap())).stderr(Stdio::piped())
         .stdout(if age.is_some() { Stdio::piped() } else { Stdio::from(out.try_clone().map_err(|e| e.to_string())?) });
     let mut c = match spawn(cc, "compressor") {
         Ok(c) => c,
-        Err(e) => { kill_all(libc::SIGKILL); let _ = t.wait(); return Err(e); }
+        Err(e) => { kill_and_wait(&mut [t]); return Err(e); }
     };
     readers.push(reader(c.stderr.take().unwrap(), prog.clone(), false));
     let mut kids = vec![t, c];
     let mut _age_aux = None;
-    if let Some(age) = &age {
-        let built = age_command(age, low, false, recipient.as_deref(), key.as_ref());
+    if let Some(age) = age {
+        let built = age_command(age, low, false, recipient, key);
         let (mut ac, aux) = match built {
             Ok(x) => x,
-            Err(e) => { kill_all(libc::SIGKILL); for k in &mut kids { let _ = k.wait(); } return Err(e); }
+            Err(e) => { kill_and_wait(&mut kids); return Err(e); }
         };
         ac.stdin(Stdio::from(kids[1].stdout.take().unwrap()))
             .stdout(Stdio::from(out.try_clone().map_err(|e| e.to_string())?)).stderr(Stdio::piped());
         let mut a = match spawn(ac, "age") {
             Ok(a) => a,
-            Err(e) => { kill_all(libc::SIGKILL); for k in &mut kids { let _ = k.wait(); } return Err(e); }
+            Err(e) => { kill_and_wait(&mut kids); return Err(e); }
         };
         _age_aux = Some(aux);
         readers.push(reader(a.stderr.take().unwrap(), prog.clone(), false));
@@ -751,6 +720,135 @@ fn system_backup_inner(req: &Value) -> Result<Value, String> {
     // system), 2 = errors on some files — the archive is still usable, flagged.
     let tcode = ts.code().ok_or_else(|| format!("tar was killed ({ts})"))?;
     if tcode > 2 { return Err(format!("tar failed with status {tcode}")); }
+    Ok(ImageRun { prog, status: tcode, started })
+}
+
+/// Hand-restore instructions next to the image (best effort: the image is good without them).
+fn write_guide(fin: &Path, name: &str, include_home: bool, created: &str, host: &str, enc: &Enc) -> Option<String> {
+    let steps: Vec<String> = restore_sequence(fin).map_or_else(|_| vec![name.to_owned()], |s| s.iter()
+        .map(|(p, _)| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect());
+    let guide = crate::restore_guide::guide_path(fin);
+    let guide_text = crate::restore_guide::image_guide(&crate::restore_guide::Image {
+        dir: &fin.parent().unwrap_or(fin).to_string_lossy(), steps: &steps, include_home,
+        created, host,
+        crypt: match enc { Enc::None => crate::restore_guide::Crypt::None, Enc::Recipient(_) => crate::restore_guide::Crypt::Key,
+                            Enc::Passphrase => crate::restore_guide::Crypt::Passphrase } });
+    crate::write_root_file(&guide, guide_text.as_bytes()).is_ok().then_some(guide)
+}
+
+/// Read the finished image back and compare its entry count; the sidecar keeps the result.
+fn read_back(fin: &Path, info: &mut Value, files: u64, low: bool, key: Option<&Key>) -> Result<(), String> {
+    let side = sidecar(fin);
+    match read_archive(fin, None, low, key, None, false) {
+        Ok(r) if r.files == files => {
+            info["verified"] = json!(stamp().iso);
+            let _ = crate::write_root_file(&side, info.to_string().as_bytes());
+            Ok(())
+        }
+        Ok(r) => {
+            mark_bad(&side, info);
+            Err(format!("verification failed: {} entries written, {} read back — {} was kept, do not rely on it",
+                               files, r.files, fin.display()))
+        }
+        Err(e) => {
+            if says_damaged(&e) { mark_bad(&side, info); }
+            Err(format!("verification failed: {e} — {} was kept, do not rely on it", fin.display()))
+        }
+    }
+}
+
+fn system_backup_inner(req: &Value) -> Result<Value, String> {
+    let dest = abs_dir(&req["dest_dir"], "dest_dir")?;
+    let tar = tool("tar").ok_or("tar is not installed")?;
+    let (comp_path, comp_args, ext) = compressor_of(req)?;
+    let recipient = recipient_of(req)?;
+    let key = key_of(req)?;
+    let enc = match (&recipient, &key) {
+        (Some(_), Some(Key::Passphrase(_))) => return Err("choose a public key or a passphrase, not both".into()),
+        (Some(r), _) => Enc::Recipient(r.clone()),
+        (None, Some(Key::Passphrase(_))) => Enc::Passphrase,
+        (None, _) => Enc::None,
+    };
+    let age = if enc != Enc::None { Some(tool("age").ok_or("age is not installed (needed to encrypt the image)")?) } else { None };
+    let mut excludes = excludes_of(req)?;
+    // What decides the image's contents (before the per-run entries below): kept in the sidecar, compared by
+    // the next increment. Order-insensitive.
+    let rules = {
+        let mut sorted = excludes.clone();
+        sorted.sort();
+        sorted.dedup();
+        json!({"excludes": sorted, "include_home": req["include_home"].as_bool().unwrap_or(false)})
+    };
+    if !req["include_home"].as_bool().unwrap_or(false) { excludes.push(HOME_EXCLUDE.into()); }
+    let low = req["low_priority"].as_bool().unwrap_or(true);
+    // Swap files in use: gigabytes of meaningless pages, whatever the list says.
+    let mut swap_notes: Vec<String> = Vec::new();
+    for f in crate::distro::swap_files(&fs::read_to_string("/proc/swaps").unwrap_or_default()) {
+        swap_notes.push(format!("swap file {f} left out (in use as swap)"));
+        excludes.push(literal(Path::new(&f)));
+    }
+
+    let mut notes: Vec<String> = swap_notes;
+    notes.extend(clear_leftovers(&dest));
+    if free_bytes(&dest).is_some_and(|f| f < 1 << 30) {
+        return Err(format!("less than 1 GiB free in {}", dest.display()));
+    }
+    // An increment continues from the snapshot of the newest image, when the chain allows it (see `continues`).
+    let tip = if req["incremental"].as_bool().unwrap_or(false) {
+        match chain_tip(&dest, &enc) {
+            (Some(t), _) => match continues(&t, &enc, key.as_ref(), &rules)? { None => Some(t), Some(n) => { notes.push(n); None } },
+            (None, true) => { notes.push(format!("a new full image: the earlier images here were made another way (this one is {})", enc.label())); None }
+            (None, false) => { notes.push("no earlier image with a snapshot to continue here: this one is the full image of a new chain".into()); None }
+        }
+    } else { None };
+    let level_out = tip.as_ref().map_or(0, |t| t.level + 1);
+    let st = stamp();
+    let ext_full = format!("tar.{ext}{}", if age.is_some() { ".age" } else { "" });
+    let mut stem = if level_out == 0 { format!("backup-{}", st.date) } else { format!("backup-{}_{}-i{level_out}", st.date, st.time) };
+    if level_out == 0 && dest.join(format!("{stem}.{ext_full}")).exists() { stem = format!("backup-{}_{}", st.date, st.time); }
+    let name = format!("{stem}.{ext_full}");
+    let chain = tip.as_ref().map_or_else(|| name.clone(), |t| t.chain.clone());
+    let fin = dest.join(&name);
+    let partial = dest.join(format!("{name}.partial"));
+    let snar_fin = snar_of(&fin);
+    let snar_part = partial_snar_of(&fin);
+    if age.is_some() {
+        crate::secure_dir("/var/lib/centurion")?;
+        crate::secure_dir(PRIVATE_SNAR)?;
+        let _ = fs::set_permissions(PRIVATE_SNAR, fs::Permissions::from_mode(0o700));  // even the image names stay private
+    }
+    // The archive must not swallow itself, its snapshot, the older images next to it or the private snapshots.
+    excludes.push(literal(&fin));
+    excludes.push(literal(&partial));
+    excludes.push(literal(&snar_fin));
+    excludes.push(literal(&snar_part));
+    excludes.push(format!("{}/backup-*.tar.*", literal(&dest).trim_end_matches('/')));
+    excludes.push(format!("{PRIVATE_SNAR}/*"));
+
+    let out = fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&partial)
+        .map_err(|e| format!("{}: {e}", partial.display()))?;
+    hold_partial(&out, &partial)?;
+    let mut guard = Partial(&partial, false);
+    if enc == Enc::None && req["confirm_readable"].as_bool() != Some(true)
+        && !owner_only(&out).map_err(|e| format!("{}: {e}", partial.display()))? {
+        return Ok(json!({"ok": false, "needs_confirm": true, "error": format!("{} cannot keep the image from other users of this computer", dest.display())}));
+    }
+    let mut snap = Partial(&snar_part, false);
+    let snap_file = start_snapshot(&snar_part, tip.as_ref())?;
+
+    let mut tc = command(&tar, low);
+    tc.current_dir("/").args(["--acls", "--xattrs", "--xattrs-include=*", "--ignore-failed-read"]);
+    // GNU tar's snapshot: empty = a full dump (and it is written); a snapshot = only what changed since it.
+    // tar opens it through this process's descriptor (it rewrites the file in place).
+    tc.arg(format!("--listed-incremental=/proc/{}/fd/{}", std::process::id(), snap_file.as_raw_fd()));
+    for e in &excludes { tc.arg(format!("--exclude={e}")); }
+    tc.args(["-cvpf", "-", "/"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let pipe = format!("{} {}{}", comp_path.display(), comp_args.join(" "), match &enc {
+        Enc::None => String::new(), Enc::Recipient(r) => format!(" | age -r {r}"), Enc::Passphrase => " | age -p".into() });
+    crate::emit(&json!({"event": "start", "phase": "backup", "archive": fin, "excludes": excludes, "level": level_out, "notes": notes,
+                        "command": format!("tar --acls --xattrs --xattrs-include='*' --listed-incremental=… --exclude=… -cpf - / | {pipe}")}));
+    let ImageRun { prog, status: tcode, started } = run_image(tc, (&comp_path, &comp_args), age.as_deref(), recipient.as_deref(), key.as_ref(), low, &out)?;
     out.sync_all().map_err(|e| format!("{}: {e}", partial.display()))?;
     let bytes = out.metadata().map_or(0, |m| m.len());
     drop(out);
@@ -779,16 +877,7 @@ fn system_backup_inner(req: &Value) -> Result<Value, String> {
     let side = sidecar(&fin);
     crate::write_root_file(&side, info.to_string().as_bytes())
         .map_err(|e| format!("{name} was kept, but its restore metadata could not be saved: {e}"))?;
-    // Hand-restore instructions next to the image (best effort: the image is good without them).
-    let steps: Vec<String> = restore_sequence(&fin).map_or_else(|_| vec![name.clone()], |s| s.iter()
-        .map(|(p, _)| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect());
-    let guide = crate::restore_guide::guide_path(&fin);
-    let guide_text = crate::restore_guide::image_guide(&crate::restore_guide::Image {
-        dir: &dest.to_string_lossy(), steps: &steps, include_home: req["include_home"].as_bool().unwrap_or(false),
-        created: &st.iso, host: &host,
-        crypt: match &enc { Enc::None => crate::restore_guide::Crypt::None, Enc::Recipient(_) => crate::restore_guide::Crypt::Key,
-                            Enc::Passphrase => crate::restore_guide::Crypt::Passphrase } });
-    let guide_ok = crate::write_root_file(&guide, guide_text.as_bytes()).is_ok();
+    let guide = write_guide(&fin, &name, req["include_home"].as_bool().unwrap_or(false), &st.iso, &host, &enc);
     crate::wlog::log("backup", &format!("system_backup {} level {level_out}{}", log_name(&fin),
                                         if age.is_some() { format!(" ({})", enc.label()) } else { String::new() }));
 
@@ -797,21 +886,13 @@ fn system_backup_inner(req: &Value) -> Result<Value, String> {
     let mut verified = Value::Null;
     let can_read = age.is_none() || matches!(&key, Some(Key::Passphrase(_))) || matches!(&key, Some(Key::Identity(_)));
     if req["verify"].as_bool().unwrap_or(false) && can_read {
-        match read_archive(&fin, None, low, key.as_ref(), None) {
-            Ok(r) if r.files == files => {
-                verified = json!(true);
-                info["verified"] = json!(stamp().iso);
-                let _ = crate::write_root_file(&side, info.to_string().as_bytes());
-            }
-            Ok(r) => return Err(format!("verification failed: {} entries written, {} read back — {} was kept, do not rely on it",
-                                        files, r.files, fin.display())),
-            Err(e) => return Err(format!("verification failed: {e} — {} was kept, do not rely on it", fin.display())),
-        }
+        read_back(&fin, &mut info, files, low, key.as_ref())?;
+        verified = json!(true);
     }
     let removed = prune(&dest, req["keep"].as_u64().unwrap_or(0) as usize, &chain);
     if !removed.is_empty() { crate::wlog::log("backup", &format!("retention removed {}", removed.join(" "))); }
     Ok(json!({"ok": true, "archive": fin, "bytes": bytes, "files": files, "tar_status": tcode,
-              "restore_guide": guide_ok.then_some(guide),
+              "restore_guide": guide,
               "degraded": tcode == 2, "verified": verified, "encrypted": age.is_some(), "encryption": info["encryption"],
               "level": level_out, "chain": chain, "notes": notes,
               "removed": removed, "message_count": prog.msg_count.load(Ordering::Relaxed), "messages": prog.tail(),
@@ -821,6 +902,44 @@ fn system_backup_inner(req: &Value) -> Result<Value, String> {
 /// Snapshots of encrypted images: root-only, here rather than next to the image (a snapshot names every
 /// archived path). One per image, named by the image's name and folder.
 const PRIVATE_SNAR: &str = "/var/lib/centurion/backup-snar";
+
+/// The snapshot of `archive` while its image is being written.
+fn partial_snar_of(archive: &Path) -> PathBuf {
+    let snar = snar_of(archive);
+    snar.with_file_name(format!(".{}.partial", snar.file_name().unwrap_or_default().to_string_lossy()))
+}
+
+/// Marks a `.partial` image as being written: the lock lasts as long as this process or its compressor has the file.
+/// Where the filesystem has no locks nobody can take one either, and `clear_leftovers` leaves such files alone.
+fn hold_partial(out: &File, partial: &Path) -> Result<(), String> {
+    let busy = unsafe { libc::flock(out.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0
+        && std::io::Error::last_os_error().kind() == std::io::ErrorKind::WouldBlock;
+    // Another backup that starts now may have taken the new file for a leftover, before the lock.
+    let gone = !out.metadata().is_ok_and(|a| fs::symlink_metadata(partial).is_ok_and(|b| (a.dev(), a.ino()) == (b.dev(), b.ino())));
+    if busy || gone { Err("another backup is starting in this folder — try again".into()) } else { Ok(()) }
+}
+
+/// Deletes the `.partial` images a power cut or a kill left in `dir`, with their snapshots: they block a new image of
+/// the same day and cannot be continued. Only files with this program's name pattern, of this user (root), that no
+/// running backup holds. Returns a note for each.
+fn clear_leftovers(dir: &Path) -> Vec<String> {
+    let mut notes = Vec::new();
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let file_name = e.file_name();
+        let Some(image) = file_name.to_str().and_then(|n| n.strip_suffix(".partial")).filter(|n| is_image_name(n)) else { continue };
+        let path = e.path();
+        let Ok(f) = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC).open(&path) else { continue };
+        let Ok(m) = f.metadata() else { continue };
+        if !m.is_file() || m.uid() != unsafe { libc::geteuid() } { continue; }
+        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 { continue; }
+        // Finished and renamed since it was listed: the name is gone, and what it became stays.
+        if !fs::symlink_metadata(&path).is_ok_and(|n| (n.dev(), n.ino()) == (m.dev(), m.ino())) || fs::remove_file(&path).is_err() { continue; }
+        let _ = fs::remove_file(partial_snar_of(&dir.join(image)));
+        crate::wlog::log("backup", "removed the unfinished image of an interrupted backup");
+        notes.push(format!("removed {image}.partial, left by an interrupted backup ({} MiB)", m.len() >> 20));
+    }
+    notes
+}
 
 /// The root-owned snapshot of an image: GNU tar's listed-incremental file, which the next increment starts from.
 /// Next to the image, or for an encrypted image in PRIVATE_SNAR (moving such an image makes the next one full).
@@ -846,22 +965,45 @@ fn open_root_snar(path: &Path) -> std::io::Result<File> {
 
 fn sidecar(archive: &Path) -> String { format!("{}.info.json", archive.display()) }
 
-/// The info sidecar of an image. As root a root-owned, non-symlink sidecar only (see `verify`).
+/// The info sidecar of an image. As root only a root-owned, non-symlink sidecar counts (the archive's directory may
+/// be the user's: a link there must not make root read, and then copy, another root file).
 fn read_info(archive: &Path) -> Option<Value> {
     let side = sidecar(archive);
     let text = if is_root() { crate::read_root_file(&side, 1 << 20) } else { fs::read_to_string(&side).ok() };
     text.and_then(|s| serde_json::from_str::<Value>(&s).ok()).filter(Value::is_object)
 }
 
+/// Whether an error of `read_archive` is about the archive's contents, not about the run (cancelled, wrong key,
+/// a missing tool).
+fn says_damaged(e: &str) -> bool {
+    ["the archive is damaged", "tar failed with status", "age could not decrypt"].iter().any(|p| e.starts_with(p))
+}
+
+/// Records in the sidecar that an image failed its verification: no increment continues it (`chain_tip`) and
+/// retention does not count it as a good one (`prune`). A later successful verification clears it.
+fn mark_bad(side: &str, info: &mut Value) {
+    info["bad"] = json!(true);
+    if let Some(o) = info.as_object_mut() { o.remove("verified"); }
+    if let Err(e) = crate::write_root_file(side, info.to_string().as_bytes()) {
+        crate::wlog::log("backup", &format!("could not record the failed verification: {e}"));
+    }
+}
+
+/// Whether this image, or one it needs for a restore, failed its verification.
+fn known_bad(archive: &Path) -> bool {
+    let bad = |p: &Path| read_info(p).is_some_and(|i| i["bad"] == json!(true));
+    bad(archive) || restore_sequence(archive).is_ok_and(|s| s.iter().any(|(p, _)| bad(p)))
+}
+
 const IMAGE_EXT: &[&str] = &[".tar.gz.age", ".tar.zst.age", ".tar.xz.age", ".tar.gz", ".tar.zst", ".tar.xz"];
 
-/// `backup-YYYY-MM-DD[_HHMMSS][-iN].tar.<ext>[.age]` — the only names retention ever deletes.
 /// What writes.log says about an archive: every user can read that file, so never its directory, and its name only
 /// when Centurion chose it.
 fn log_name(p: &Path) -> &str {
     p.file_name().and_then(|n| n.to_str()).filter(|n| is_image_name(n)).unwrap_or("an archive")
 }
 
+/// `backup-YYYY-MM-DD[_HHMMSS][-iN].tar.<ext>[.age]` — the only names retention ever deletes.
 pub(crate) fn is_image_name(n: &str) -> bool {
     let Some(rest) = n.strip_prefix("backup-") else { return false };
     let Some(rest) = IMAGE_EXT.iter().find_map(|e| rest.strip_suffix(e)) else { return false };
@@ -892,7 +1034,8 @@ fn chain_of(archive: &Path, name: &str) -> String {
 
 /// Keeps the newest `keep` chains in `dir` (0 = keep everything). A chain is a full image with its increments
 /// and is only ever removed whole, so no kept increment is left without the image it continues from. The chain
-/// `kept` (the one just made) is always kept and counts as one of them.
+/// `kept` (the one just made) is always kept and counts as one of them. Chains whose images all failed their
+/// verification are the first to go, so they never push out one that can be restored.
 fn prune(dir: &Path, keep: usize, kept: &str) -> Vec<String> {
     if keep == 0 { return Vec::new(); }
     // chain → (newest modification time, its images)
@@ -906,11 +1049,11 @@ fn prune(dir: &Path, keep: usize, kept: &str) -> Vec<String> {
         c.0 = c.0.max(m.modified().unwrap_or(SystemTime::UNIX_EPOCH));
         c.1.push(n);
     }
-    let mut others: Vec<(SystemTime, String)> = chains.iter().filter(|(c, _)| c.as_str() != kept)
-        .map(|(c, v)| (v.0, c.clone())).collect();
-    others.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
+    let mut others: Vec<(bool, SystemTime, String)> = chains.iter().filter(|(c, _)| c.as_str() != kept)
+        .map(|(c, v)| (v.1.iter().all(|n| known_bad(&dir.join(n))), v.0, c.clone())).collect();
+    others.sort_by_key(|(bad, t, _)| (*bad, std::cmp::Reverse(*t)));
     let mut removed = Vec::new();
-    for (_, c) in others.into_iter().skip(keep.saturating_sub(1)) {
+    for (_, _, c) in others.into_iter().skip(keep.saturating_sub(1)) {
         for n in &chains[&c].1 {
             let p = dir.join(n);
             if fs::remove_file(&p).is_ok() {
@@ -928,20 +1071,11 @@ fn prune(dir: &Path, keep: usize, kept: &str) -> Vec<String> {
 
 struct ReadResult { files: u64, tar_status: i32, prog: Arc<Progress>, elapsed: u64 }
 
-/// `[age -d] | <decompressor> | tar -t` (target None) or `… | tar -xp -C target`. Compression comes from the
-/// file's magic bytes; an encrypted image is decrypted with `key` first, and its inner compression is read
-/// from its name. With `chain`, the tar stream also passes through `ChainRestore` (an image of a chain being
-/// restored step by step); `true` = this step is an increment, whose renames and deletions are applied.
-fn read_archive(archive: &Path, target: Option<&Path>, low: bool, key: Option<&Key>,
-                chain: Option<(&mut ChainRestore, bool)>) -> Result<ReadResult, String> {
-    let tar = tool("tar").ok_or("tar is not installed")?;
-    let file = File::open(archive).map_err(|e| format!("{}: {e}", archive.display()))?;
-    let total = file.metadata().map_or(0, |m| m.len());
-    let comp = Comp::from_magic(&file);
-    let phase = if target.is_some() { "restore" } else { "verify" };
-    let prog = Arc::new(Progress::default());
-    // The stages between the file and tar, in order: [age -d], then the decompressor.
-    let mut stages: Vec<(Command, Comp)> = Vec::new();
+type Stages = Vec<(Command, Comp)>;
+
+/// The stages between the file and tar, in order: [age -d], then the decompressor.
+fn decoders(archive: &Path, comp: Comp, low: bool, key: Option<&Key>) -> Result<(Stages, Vec<AgeAux>), String> {
+    let mut stages: Stages = Vec::new();
     let mut auxes: Vec<AgeAux> = Vec::new();
     let inner = if comp == Comp::Age {
         let age = tool("age").ok_or("age is not installed (needed to read an encrypted image)")?;
@@ -958,6 +1092,51 @@ fn read_archive(archive: &Path, target: Option<&Path>, low: bool, key: Option<&K
         c.args(args);
         stages.push((c, inner));
     }
+    Ok((stages, auxes))
+}
+
+/// tar's exit status, or what went wrong. `kinds` are the stages before tar, whose status is the last one.
+fn check_read(status: &[ExitStatus], kinds: &[Comp], prog: &Progress) -> Result<i32, String> {
+    let last = || prog.tail().last().map(|l| format!(": {l}")).unwrap_or_default();
+    let ts = *status.last().unwrap();
+    let tcode = ts.code().ok_or_else(|| format!("tar was killed ({ts})"))?;
+    for (i, kind) in kinds.iter().enumerate() {
+        let ds = status[i];
+        if *kind == Comp::Age && !ds.success() {
+            return Err(if prog.has("no identity matched") { "this key does not open the archive".to_string() }
+                       else if prog.has("incorrect passphrase") { "this passphrase does not open the archive".to_string() }
+                       else if prog.has("passphrase-encrypted") { "the archive is encrypted with a passphrase, not to a key".to_string() }
+                       else { format!("age could not decrypt the archive ({ds}){}", last()) });
+        }
+        // gzip exits 2 for warnings; a decompressor cut off by SIGPIPE after tar
+        // finished cleanly had only padding left to write.
+        let fine = ds.success() || (*kind == Comp::Gzip && ds.code() == Some(2)) || (ds.signal() == Some(libc::SIGPIPE) && tcode == 0);
+        if !fine { return Err(format!("the archive is damaged or truncated (decompressor: {ds}){}", last())); }
+    }
+    if prog.has("Unexpected EOF") || prog.has("does not look like a tar archive") {
+        return Err(format!("the archive is damaged or truncated{}", last()));
+    }
+    // tar exit 2 is fatal even when extracting into an existing directory:
+    // permissions, I/O failures and truncated members can leave a partial system.
+    if tcode != 0 { return Err(format!("tar failed with status {tcode}; restore may be incomplete{}", last())); }
+    Ok(tcode)
+}
+
+/// `[age -d] | <decompressor> | tar -t` (target None) or `… | tar -xp -C target`. Compression comes from the
+/// file's magic bytes; an encrypted image is decrypted with `key` first, and its inner compression is read
+/// from its name. With `chain`, the tar stream also passes through `ChainRestore` (an image of a chain being
+/// restored step by step); `true` = this step is an increment, whose renames and deletions are applied.
+/// `only_roots`: refuse a file that somebody other than root could have changed (see `system_restore`).
+fn read_archive(archive: &Path, target: Option<&Path>, low: bool, key: Option<&Key>,
+                chain: Option<(&mut ChainRestore, bool)>, only_roots: bool) -> Result<ReadResult, String> {
+    let tar = tool("tar").ok_or("tar is not installed")?;
+    let file = File::open(archive).map_err(|e| format!("{}: {e}", archive.display()))?;
+    if only_roots && !roots_file(&file) { return Err(format!("{} was replaced while the restore was running", archive.display())); }
+    let total = file.metadata().map_or(0, |m| m.len());
+    let comp = Comp::from_magic(&file);
+    let phase = if target.is_some() { "restore" } else { "verify" };
+    let prog = Arc::new(Progress::default());
+    let (stages, mut auxes) = decoders(archive, comp, low, key)?;
     let kinds: Vec<Comp> = stages.iter().map(|(_, k)| *k).collect();
     let mut kids: Vec<Child> = Vec::new();
     let mut readers = Vec::new();
@@ -969,7 +1148,7 @@ fn read_archive(archive: &Path, target: Option<&Path>, low: bool, key: Option<&K
         c.stdin(src_stdio.take().unwrap()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut ch = match spawn(c, "decompressor") {
             Ok(ch) => ch,
-            Err(e) => { kill_all(libc::SIGKILL); for k in &mut kids { let _ = k.wait(); } return Err(e); }
+            Err(e) => { kill_and_wait(&mut kids); return Err(e); }
         };
         for a in &mut auxes { a.key_pipe = None; }  // age holds its own copy now
         readers.push(reader(ch.stderr.take().unwrap(), prog.clone(), false));
@@ -993,7 +1172,7 @@ fn read_archive(archive: &Path, target: Option<&Path>, low: bool, key: Option<&K
     if !tee { drop(src); src = Box::new(std::io::empty()); }
     let mut t = match spawn(tc, "tar") {
         Ok(t) => t,
-        Err(e) => { kill_all(libc::SIGKILL); for k in &mut kids { let _ = k.wait(); } return Err(e); }
+        Err(e) => { kill_and_wait(&mut kids); return Err(e); }
     };
     readers.push(reader(t.stdout.take().unwrap(), prog.clone(), true));
     readers.push(reader(t.stderr.take().unwrap(), prog.clone(), false));
@@ -1018,28 +1197,7 @@ fn read_archive(archive: &Path, target: Option<&Path>, low: bool, key: Option<&K
     drop(auxes);
     for r in readers { let _ = r.join(); }
     if cancelled() { return Err("cancelled".into()); }
-    let last = || prog.tail().last().map(|l| format!(": {l}")).unwrap_or_default();
-    let ts = *status.last().unwrap();
-    let tcode = ts.code().ok_or_else(|| format!("tar was killed ({ts})"))?;
-    for (i, kind) in kinds.iter().enumerate() {
-        let ds = status[i];
-        if *kind == Comp::Age && !ds.success() {
-            return Err(if prog.has("no identity matched") { "this key does not open the archive".to_string() }
-                       else if prog.has("incorrect passphrase") { "this passphrase does not open the archive".to_string() }
-                       else if prog.has("passphrase-encrypted") { "the archive is encrypted with a passphrase, not to a key".to_string() }
-                       else { format!("age could not decrypt the archive ({ds}){}", last()) });
-        }
-        // gzip exits 2 for warnings; a decompressor cut off by SIGPIPE after tar
-        // finished cleanly had only padding left to write.
-        let fine = ds.success() || (*kind == Comp::Gzip && ds.code() == Some(2)) || (ds.signal() == Some(libc::SIGPIPE) && tcode == 0);
-        if !fine { return Err(format!("the archive is damaged or truncated (decompressor: {ds}){}", last())); }
-    }
-    if prog.has("Unexpected EOF") || prog.has("does not look like a tar archive") {
-        return Err(format!("the archive is damaged or truncated{}", last()));
-    }
-    // tar exit 2 is fatal even when extracting into an existing directory:
-    // permissions, I/O failures and truncated members can leave a partial system.
-    if tcode != 0 { return Err(format!("tar failed with status {tcode}; restore may be incomplete{}", last())); }
+    let tcode = check_read(&status, &kinds, &prog)?;
     // tar has finished this step: now the deletions it recorded, then what it brought in becomes "known".
     if let Some((s, state, apply)) = scanned.transpose().map_err(|e| format!("reading the archive stream: {e}"))? {
         state.finish(s, apply);
@@ -1292,17 +1450,20 @@ fn verify_one(archive_v: &Value, key: Option<&Key>, low: bool) -> Value {
         return json!({"ok": false, "needs_key": true, "archive": archive, "error": "the archive is encrypted: its passphrase or age key is needed"});
     }
     crate::emit(&json!({"event": "start", "phase": "verify", "archive": archive}));
-    let r = match read_archive(&archive, None, low, key, None) {
+    let r = match read_archive(&archive, None, low, key, None, false) {
         Ok(r) => r,
-        Err(e) => { let mut f = fail(e); f["archive"] = json!(archive); return f; }
+        Err(e) => {
+            if let Some(mut i) = read_info(&archive).filter(|_| is_root() && says_damaged(&e)) { mark_bad(&sidecar(&archive), &mut i); }
+            let mut f = fail(e);
+            f["archive"] = json!(archive);
+            return f;
+        }
     };
     let side = sidecar(&archive);
-    // As root only a root-owned, non-symlink sidecar counts (the archive's directory may be the
-    // user's: a link there must not make root read, and then copy, another root file).
-    let text = if is_root() { crate::read_root_file(&side, 1 << 20) } else { fs::read_to_string(&side).ok() };
-    let mut info = text.and_then(|s| serde_json::from_str::<Value>(&s).ok()).filter(Value::is_object);
+    let mut info = read_info(&archive);
     if let Some(expect) = info.as_ref().and_then(|i| i["files"].as_u64()) {
         if expect != r.files {
+            if let Some(i) = info.as_mut().filter(|_| is_root()) { mark_bad(&side, i); }
             let mut f = fail(format!("{} entries recorded when the backup was made, {} read back", expect, r.files));
             f["archive"] = json!(archive);
             return f;
@@ -1311,6 +1472,7 @@ fn verify_one(archive_v: &Value, key: Option<&Key>, low: bool) -> Value {
     let chain_error = restore_sequence(&archive).err();
     if let Some(i) = info.as_mut().filter(|_| is_root()) {
         i["verified"] = json!(stamp().iso);
+        if let Some(o) = i.as_object_mut() { o.remove("bad"); }
         let _ = crate::write_root_file(&side, i.to_string().as_bytes());
     }
     json!({"ok": true, "archive": archive, "files": r.files, "compared": info.is_some(), "elapsed": r.elapsed, "chain_error": chain_error})
@@ -1398,8 +1560,23 @@ fn restore_preflight(seq: &[(PathBuf, bool)], key: Option<&Key>) -> Result<(), S
     Ok(())
 }
 
+fn roots_file(f: &File) -> bool { f.metadata().is_ok_and(|m| m.is_file() && m.uid() == 0 && m.mode() & 0o022 == 0) }
+
+/// Lies in the target while a system restore unpacks into it; one that stays says the restore did not finish.
+pub const RESTORE_INCOMPLETE: &str = "CENTURION-RESTORE-INCOMPLETE";
+
+fn mark_incomplete(target: &Path, archive: &Path) -> std::io::Result<()> {
+    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o644).custom_flags(libc::O_NOFOLLOW)
+        .open(target.join(RESTORE_INCOMPLETE))?;
+    writeln!(f, "Centurion was restoring {} here and did not finish: files are missing or a mix of old and new. Restore again.", archive.display())?;
+    f.sync_all()?;
+    File::open(target)?.sync_all()
+}
+
 /// {"op":"system_restore","archive":"/…","target":"/mnt/gentoo","confirm":"/mnt/gentoo","identity":"AGE-SECRET-KEY-1…"}
 /// `confirm` must repeat the target: a request cannot restore somewhere by accident.
+/// Images are made by root for root only. One that belongs to another user, or that others may write, may have been
+/// changed since: the answer then has "needs_confirm" and nothing is written; "confirm_owner": true restores it.
 pub fn system_restore(req: &Value) -> Value {
     let (archive, target) = match (abs_file(&req["archive"]), abs_dir(&req["target"], "target")) {
         (Ok(a), Ok(t)) => (a, t),
@@ -1414,6 +1591,12 @@ pub fn system_restore(req: &Value) -> Value {
         return json!({"ok": false, "needs_key": true, "archive": archive, "error": "the archive is encrypted: its passphrase or age key is needed"});
     }
     if let Err(e) = restore_preflight(&seq, key.as_ref()) { return fail(format!("{e} — nothing was written to {}", target.display())); }
+    let only_roots = req["confirm_owner"].as_bool() != Some(true);
+    let foreign: Vec<String> = seq.iter().filter(|(f, _)| !File::open(f).is_ok_and(|f| roots_file(&f))).map(|(f, _)| f.display().to_string()).collect();
+    if only_roots && !foreign.is_empty() {
+        return json!({"ok": false, "needs_confirm": true, "archive": archive, "foreign": foreign,
+                      "error": format!("not owned by root, so it may have been changed since it was made: {}", foreign.join(", "))});
+    }
     crate::wlog::log("backup", &format!("system_restore {}{}", log_name(&archive),
                                         if seq.len() > 1 { format!(" ({} steps)", seq.len()) } else { String::new() }));
     crate::emit(&json!({"event": "start", "phase": "restore", "archive": archive, "target": target, "steps": seq.len(),
@@ -1426,13 +1609,15 @@ pub fn system_restore(req: &Value) -> Value {
     let mut chain = if seq.len() > 1 {
         match ChainRestore::new(&target) { Ok(c) => Some(c), Err(e) => return fail(e) }
     } else { None };
+    if let Err(e) = mark_incomplete(&target, &archive) { return fail(format!("{}: {e} — nothing was restored", target.display())); }
+    let stopped = |e: String| fail(format!("{e} — {} is only partly restored; the file {RESTORE_INCOMPLETE} in it says so", target.display()));
     for (i, (file, incremental)) in seq.iter().enumerate() {
         if seq.len() > 1 {
             crate::emit(&json!({"event": "start", "phase": "restore", "archive": file, "step": i + 1, "steps": seq.len()}));
         }
-        let r = match read_archive(file, Some(&target), low, key.as_ref(), chain.as_mut().map(|c| (c, *incremental))) {
+        let r = match read_archive(file, Some(&target), low, key.as_ref(), chain.as_mut().map(|c| (c, *incremental)), only_roots) {
             Ok(r) => r,
-            Err(e) => return fail(if seq.len() > 1 { format!("{} (step {} of {}): {e}", file.display(), i + 1, seq.len()) } else { e }),
+            Err(e) => return stopped(if seq.len() > 1 { format!("{} (step {} of {}): {e}", file.display(), i + 1, seq.len()) } else { e }),
         };
         files += r.files;
         elapsed += r.elapsed;
@@ -1451,6 +1636,7 @@ pub fn system_restore(req: &Value) -> Value {
         }
     }
     unsafe { libc::sync(); }
+    let _ = fs::remove_file(target.join(RESTORE_INCOMPLETE));  // only now: everything is on the disk
     json!({"ok": true, "archive": archive, "target": target, "files": files, "steps": seq.len(),
            "degraded": degraded, "created_dirs": created, "deleted": deleted, "renamed": renamed, "notes": notes,
            "message_count": message_count, "messages": messages, "elapsed": elapsed})
@@ -1477,6 +1663,8 @@ fn user_state() -> Option<PathBuf> { xdg("XDG_STATE_HOME", ".local/state").map(|
 
 #[derive(Default)]
 struct Copier { files: u64, bytes: u64, skipped: Vec<String>, unread: Vec<PathBuf>, unread_overflow: bool, links: bool,
+                /// Copy next to the destination and rename: a live file is never left half-written.
+                atomic: bool,
                 /// Source paths that are left out silently (permission grants, never copied).
                 private: Vec<PathBuf> }
 
@@ -1510,7 +1698,7 @@ impl Copier {
         } else if ft.is_file() {
             if md.len() > MAX_FILE || self.bytes + md.len() > MAX_STAGE { return self.skip(src, "too large"); }
             if let Some(p) = dst.parent() { let _ = fs::create_dir_all(p); }
-            match fs::copy(src, dst) {
+            match if self.atomic { copy_atomic(src, dst) } else { fs::copy(src, dst) } {
                 Ok(n) => { self.files += 1; self.bytes += n; }
                 Err(e) => self.skip(src, &e.to_string()),
             }
@@ -1520,6 +1708,16 @@ impl Copier {
         if self.skipped.len() < 200 { self.skipped.push(format!("{} ({why})", p.display())); }
         if self.unread.len() < 1000 { self.unread.push(p.to_path_buf()); } else { self.unread_overflow = true; }
     }
+}
+
+/// `fs::copy` through a temporary file and a rename. A destination that is a symlink keeps being one.
+fn copy_atomic(src: &Path, dst: &Path) -> std::io::Result<u64> {
+    let dst = fs::canonicalize(dst).unwrap_or_else(|_| dst.to_path_buf());
+    let mut tmp = dst.clone().into_os_string();
+    tmp.push(format!(".{}.tmp", std::process::id()));
+    let r = fs::copy(src, &tmp).and_then(|n| File::open(&tmp)?.sync_all().map(|_| n)).and_then(|n| fs::rename(&tmp, &dst).map(|_| n));
+    if r.is_err() { let _ = fs::remove_file(&tmp); }
+    r
 }
 
 fn write_text(p: &Path, body: &str) { if let Some(d) = p.parent() { let _ = fs::create_dir_all(d); } let _ = fs::write(p, body); }
@@ -1683,7 +1881,10 @@ fn config_backup_inner(req: &Value) -> Result<Value, String> {
     if !o.status.success() {
         return Err(format!("tar failed: {}", String::from_utf8_lossy(&o.stderr).trim()));
     }
+    // On the disk before it has its name: the copies made before a firmware write or a restore are needed after a crash.
+    File::open(&partial).and_then(|f| f.sync_all()).map_err(|e| format!("{}: {e}", partial.display()))?;
     fs::rename(&partial, &fin).map_err(|e| format!("{}: {e}", fin.display()))?;
+    fsync_dir(&dest);
     // Hand-restore instructions next to the archive (best effort).
     let guide = crate::restore_guide::guide_path(&fin);
     let c = &manifest["contents"];
@@ -1791,9 +1992,7 @@ pub fn config_preview(req: &Value) -> Value {
             let scope=if let Some(p)=m.path.strip_prefix("user/config/"){
                 if !private_user_file(p)&&USER_CONFIG_DIRS.iter().any(|d|p.strip_prefix(*d).is_some_and(|rest|rest.starts_with('/'))){"user_candidate"}else{"not_restored"}
             }else if let Some(p)=m.path.strip_prefix("system/"){
-                let direct=|prefix:&str,names:&[&str]|p.strip_prefix(prefix).is_some_and(|n|names.contains(&n));
-                let child=|prefix:&str|p.strip_prefix(prefix).is_some_and(|n|!n.is_empty()&&!n.contains('/')&&safe_name(std::ffi::OsStr::new(n)).is_some());
-                if direct("etc/centurion/",ETC_RESTORE)||direct("var/lib/centurion/",VARLIB_RESTORE)||p=="etc/nvcurve/config.json"||p=="etc/modprobe.d/zz-centurion-nvidia.conf"||child("etc/centurion/presets/")||child("etc/nvcurve/profiles/"){"system_candidate"}else{"not_restored"}
+                if restorable(p){"system_candidate"}else{"not_restored"}
             }else{"not_restored"};
             json!({"path":m.path,"kind":kind,"bytes":m.size,"archive_mode":format!("{:04o}",m.mode&0o7777),"scope":if regular{scope}else{"not_restored"}})
         }).collect();
@@ -1922,12 +2121,12 @@ pub fn config_restore_user(req: &Value) -> Value {
         let dst = config_home().ok_or("no home directory")?;
         // A scene's "command" step runs a program at the next scene switch: one that arrives from
         // an archive is dropped (the user re-enters it in the scene editor if it is theirs).
-        let dropped = strip_scene_commands(&stage.0.join("user/config/centurion/scenes"));
+        let (dropped, unreadable) = strip_scene_commands(&stage.0.join("user/config/centurion/scenes"));
         // An archive made before permission grants were left out may still hold one: it stays out.
         let mut c = Copier { private: USER_CONFIG_PRIVATE.iter().map(|p| stage.0.join("user/config").join(p)).collect(),
-                             ..Default::default() };
+                             atomic: true, ..Default::default() };
         for d in USER_CONFIG_DIRS { c.copy(&stage.0.join("user/config").join(d), &dst.join(d), 0); }
-        Ok(json!({"ok": true, "files": c.files, "dir": dst, "skipped": c.skipped, "commands_dropped": dropped}))
+        Ok(json!({"ok": true, "files": c.files, "dir": dst, "skipped": c.skipped, "commands_dropped": dropped, "scenes_dropped": unreadable}))
     })();
     r.unwrap_or_else(fail)
 }
@@ -1936,15 +2135,17 @@ pub fn config_restore_user(req: &Value) -> Value {
 const SCENE_HOOKS: &[&str] = &["before", "after", "exit", "restore", "failure"];
 
 /// Removes the "command" field and the Studio action hooks from the staged scene files; returns the scenes
-/// that had one. A scene with a command that cannot be rewritten is removed from the stage, not restored as is.
-fn strip_scene_commands(dir: &Path) -> Vec<String> {
-    let mut out = Vec::new();
-    if !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) { return out; }
+/// that had one, and those removed from the stage because they could not be read or rewritten: the GUI's parser
+/// accepts files this one does not, and would run the command left in them.
+fn strip_scene_commands(dir: &Path) -> (Vec<String>, Vec<String>) {
+    let (mut out, mut unreadable) = (Vec::new(), Vec::new());
+    if !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) { return (out, unreadable); }
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         let p = e.path();
         if !fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()) { continue; }
-        let Ok(text) = fs::read_to_string(&p) else { let _ = fs::remove_file(&p); continue };
-        let Ok(mut v) = serde_json::from_str::<Value>(&text) else { continue };
+        let name = e.file_name().to_string_lossy().trim_end_matches(".json").to_owned();
+        let parsed = fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(Value::is_object);
+        let Some(mut v) = parsed else { let _ = fs::remove_file(&p); unreadable.push(name); continue };
         let Some(o) = v.as_object_mut() else { continue };
         let mut had = o.remove("command").is_some();
         if let Some(studio) = o.get_mut("studio").and_then(Value::as_object_mut) {
@@ -1952,11 +2153,10 @@ fn strip_scene_commands(dir: &Path) -> Vec<String> {
         }
         if had {
             let ok = serde_json::to_vec_pretty(&v).ok().is_some_and(|b| fs::write(&p, b).is_ok());
-            if !ok { let _ = fs::remove_file(&p); }
-            out.push(e.file_name().to_string_lossy().trim_end_matches(".json").to_owned());
+            if ok { out.push(name); } else { let _ = fs::remove_file(&p); unreadable.push(name); }
         }
     }
-    out
+    (out, unreadable)
 }
 
 fn safe_name(n: &std::ffi::OsStr) -> Option<&str> {
@@ -2028,6 +2228,7 @@ fn read_nofollow(p: &Path) -> Result<Vec<u8>, String> {
 /// network guard rules, NVIDIA curve profiles, calibration data and Centurion's
 /// NVIDIA module options. Whitelisted paths only.
 pub fn config_restore_root(req: &Value) -> Value {
+    let (mut done, mut refused) = (Vec::new(), Vec::new());
     let r: Result<Value, String> = (|| {
         let archive = abs_file(&req["archive"])?;
         crate::secure_dir("/var/lib/centurion")?;
@@ -2035,19 +2236,14 @@ pub fn config_restore_root(req: &Value) -> Value {
             return Ok(json!({"ok": true, "files": 0, "restored": []}));
         };
         let s = stage.0.join("system");
-        let (mut done, mut refused) = (Vec::new(), Vec::new());
         crate::secure_dir("/etc/centurion")?;
-        install_dir(&s.join("etc/centurion"), "/etc/centurion", Some(ETC_RESTORE), &mut done, &mut refused)?;
-        install_dir(&s.join("etc/centurion/presets"), "/etc/centurion/presets", None, &mut done, &mut refused)?;
-        if s.join("etc/nvcurve").is_dir() {
-            crate::secure_dir("/etc/nvcurve")?;
-            install_dir(&s.join("etc/nvcurve"), "/etc/nvcurve", Some(&["config.json"]), &mut done, &mut refused)?;
-            install_dir(&s.join("etc/nvcurve/profiles"), "/etc/nvcurve/profiles", None, &mut done, &mut refused)?;
+        for (dir, only) in ROOT_RESTORE {
+            if *dir == NVCURVE && s.join(dir).is_dir() { crate::secure_dir("/etc/nvcurve")?; }
+            install_dir(&s.join(dir), &format!("/{dir}"), *only, &mut done, &mut refused)?;
         }
-        install_dir(&s.join("var/lib/centurion"), "/var/lib/centurion", Some(VARLIB_RESTORE), &mut done, &mut refused)?;
         // modprobe.d is executable configuration (an `install` line runs a command as root at module load):
         // the saved file is never copied. Its managed options are validated and the file is written anew.
-        let conf = s.join("etc/modprobe.d/zz-centurion-nvidia.conf");
+        let conf = s.join(NVIDIA_CONF);
         if fs::symlink_metadata(&conf).is_ok_and(|m| m.is_file()) {
             let text = String::from_utf8_lossy(&read_nofollow(&conf)?).into_owned();
             if crate::nvreg::restore_from(&text)? > 0 { done.push(crate::nvreg::CENTURION_FILE.to_owned()); }
@@ -2058,7 +2254,8 @@ pub fn config_restore_root(req: &Value) -> Value {
         }
         Ok(json!({"ok": true, "files": done.len(), "restored": done, "refused": refused}))
     })();
-    r.unwrap_or_else(fail)
+    // What was already replaced when it failed: the caller must not say that nothing changed.
+    r.unwrap_or_else(|e| { let mut f = fail(e); f["restored"] = json!(done); f })
 }
 
 mod config_diff;
@@ -2068,6 +2265,15 @@ pub use config_diff::config_diff;
 mod tests {
     use super::*;
     use std::process::Command;
+
+    #[test]
+    fn only_listed_system_files_are_restorable() {
+        for p in ["etc/centurion/wakeup.json", "etc/centurion/presets/a b.json", "etc/nvcurve/config.json", "etc/nvcurve/profiles/p.json",
+                  "var/lib/centurion/signature.json", "etc/modprobe.d/zz-centurion-nvidia.conf"] { assert!(restorable(p), "{p}"); }
+        for p in ["etc/centurion/other.json", "etc/centurion/presets", "etc/centurion/presets/", "etc/centurion/presets/d/e.json",
+                  "etc/centurion/presets/.x", "etc/centurionx/wakeup.json", "etc/nvcurve/x.json", "var/lib/centurion/config.json",
+                  "etc/modprobe.d/x.conf", "etc/shadow"] { assert!(!restorable(p), "{p}"); }
+    }
 
     #[test]
     fn restored_boot_files_pass_the_save_checks() {
@@ -2149,6 +2355,65 @@ mod tests {
         assert!(!snar_of(&dir.join("backup-2026-10-01.tar.gz")).exists());
         assert!(!sidecar(&dir.join("backup-2026-10-02_100000-i1.tar.gz")).is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_others_can_read_is_not_owner_only() {
+        let dir = tmp("owner-only");
+        let f = File::create(dir.join("f")).unwrap();
+        for (mode, private) in [(0o600, true), (0o700, true), (0o644, false), (0o755, false), (0o640, false)] {
+            f.set_permissions(fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(owner_only(&f).unwrap(), private, "{mode:o}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A is good, B failed its verification: the next increment continues A, and retention removes B, not A.
+    #[test]
+    fn a_bad_image_is_not_continued_and_does_not_push_out_a_good_one() {
+        let dir = tmp("bad-image");
+        let mk = |name: &str, info: Value| {
+            let p = dir.join(name);
+            fs::write(&p, b"x").unwrap();
+            fs::write(snar_of(&p), b"s").unwrap();
+            fs::write(sidecar(&p), info.to_string()).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let (a, b, c) = ("backup-2026-10-01.tar.gz", "backup-2026-10-02.tar.gz", "backup-2026-10-03.tar.gz");
+        mk(a, json!({"level": 0, "chain": a}));
+        mk(b, json!({"level": 0, "chain": b, "bad": true}));
+        assert_eq!(chain_tip(&dir, &Enc::None).0.unwrap().image, dir.join(a));
+        // An increment that itself read back well is no better than the bad image under it.
+        let inc = "backup-2026-10-02_100000-i1.tar.gz";
+        mk(inc, json!({"level": 1, "chain": b, "parent": b}));
+        assert_eq!(chain_tip(&dir, &Enc::None).0.unwrap().image, dir.join(a));
+        mk(c, json!({"level": 0, "chain": c}));
+        let mut removed = prune(&dir, 2, c);
+        removed.sort();
+        assert_eq!(removed, vec![b, inc]);
+        assert!(dir.join(a).exists() && dir.join(c).exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Only root writes sidecars, so this part of the test needs root.
+    #[test]
+    fn verification_marks_and_clears_a_damaged_image() {
+        if !is_root() || !(have("tar") && have("gzip")) { return; }
+        let dir = tmp("mark-bad");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        let p = dir.join("backup-2026-10-01.tar.gz");
+        sh(&format!("cd {0} && head -c 300000 /dev/urandom > f && tar -czf {1} f", dir.display(), p.display()));
+        crate::write_root_file(&sidecar(&p), json!({"level": 0, "files": 1, "verified": "x"}).to_string().as_bytes()).unwrap();
+        let whole = fs::read(&p).unwrap();
+        fs::write(&p, &whole[..whole.len() / 2]).unwrap();
+        assert_eq!(verify(&json!({"archive": p}))["ok"], false);
+        assert!(known_bad(&p) && read_info(&p).unwrap()["verified"].is_null());
+        fs::write(&p, &whole).unwrap();
+        assert_eq!(verify(&json!({"archive": p}))["ok"], true);
+        assert!(!known_bad(&p) && read_info(&p).unwrap()["verified"].is_string());
+        assert!(says_damaged("the archive is damaged or truncated") && !says_damaged("cancelled")
+                && !says_damaged("this passphrase does not open the archive"));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -2330,14 +2595,14 @@ mod tests {
         sh(&format!("tar -C {} -cf - etc | gzip -c | age -r {} > {}", dir.join("src").display(), recipient, img.display()));
 
         assert_eq!(sniff(&img), Comp::Age);
-        assert!(read_archive(&img, None, true, None, None).is_err());
+        assert!(read_archive(&img, None, true, None, None, false).is_err());
         // The whole key file is accepted; the key travels through a pipe, never a file.
         let key = key_of(&json!({"identity": text})).unwrap().unwrap();
-        assert_eq!(read_archive(&img, None, true, Some(&key), None).unwrap().files, 2);
+        assert_eq!(read_archive(&img, None, true, Some(&key), None, false).unwrap().files, 2);
         assert!(key_opens(&img, &key));
         let wrong = key_of(&json!({"identity": other})).unwrap().unwrap();
         assert!(!key_opens(&img, &wrong));
-        let e = read_archive(&img, None, true, Some(&wrong), None).err().unwrap();
+        let e = read_archive(&img, None, true, Some(&wrong), None, false).err().unwrap();
         assert!(e.contains("does not open"), "{e}");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -2360,10 +2625,10 @@ mod tests {
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         assert!(!fs::read(&img).unwrap().windows(6).any(|w| w == b"root:x"));
         assert!(key_opens(&img, &pass));
-        assert_eq!(read_archive(&img, None, true, Some(&pass), None).unwrap().files, 2);
+        assert_eq!(read_archive(&img, None, true, Some(&pass), None, false).unwrap().files, 2);
         let wrong = key_of(&json!({"passphrase": "nope"})).unwrap().unwrap();
         assert!(!key_opens(&img, &wrong));
-        let e = read_archive(&img, None, true, Some(&wrong), None).err().unwrap();
+        let e = read_archive(&img, None, true, Some(&wrong), None, false).err().unwrap();
         assert!(e.contains("passphrase does not open"), "{e}");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -2447,7 +2712,7 @@ mod tests {
         fs::write(dst.join("mnt/usb/backups"), "precious").unwrap();
 
         let t = fs::canonicalize(&dst).unwrap();
-        let r = system_restore(&json!({"archive": arch.join("backup-2026-10-03_100000-i2.tar.gz"), "target": t, "confirm": t}));
+        let r = system_restore(&json!({"archive": arch.join("backup-2026-10-03_100000-i2.tar.gz"), "target": t, "confirm": t, "confirm_owner": true}));
         assert_eq!(r["ok"], true, "{r}");
         assert_eq!(r["steps"], 3);
         let read = |p: &str| fs::read_to_string(dst.join(p)).ok();
@@ -2493,6 +2758,76 @@ mod tests {
     const FULL_GZ: &str = "backup-2026-10-01.tar.gz";
     const INC_XZ: &str = "backup-2026-10-02_100000-i1.tar.xz";
 
+    /// Needs root: only root can own the images.
+    #[test]
+    fn an_image_of_another_user_is_restored_only_when_confirmed() {
+        if !is_root() || !(have("tar") && have("gzip")) { return; }
+        let base = fs::canonicalize(tmp("foreign-image")).unwrap();
+        let (img, target) = (base.join("backup-2026-10-01.tar.gz"), base.join("target"));
+        fs::create_dir(&target).unwrap();
+        sh(&format!("cd {0} && echo a > f && tar -czf {1} f && chmod 600 {1}", base.display(), img.display()));
+        let req = json!({"archive": img, "target": target, "confirm": target});
+        std::os::unix::fs::chown(&img, Some(1000), None).unwrap();
+        let r = system_restore(&req);
+        assert_eq!((r["ok"].as_bool(), r["needs_confirm"].as_bool()), (Some(false), Some(true)), "{r}");
+        assert!(fs::read_dir(&target).unwrap().next().is_none());
+        // Swapped after the check: the open file is looked at again.
+        assert!(read_archive(&img, Some(&target), true, None, None, true).err().unwrap().contains("replaced"));
+        let mut yes = req.clone();
+        yes["confirm_owner"] = json!(true);
+        assert_eq!(system_restore(&yes)["ok"], true);
+        assert!(target.join("f").exists());
+        std::os::unix::fs::chown(&img, Some(0), None).unwrap();
+        assert_eq!(system_restore(&req)["ok"], true);
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn leftovers_of_an_interrupted_backup_are_removed() {
+        let d = tmp("leftovers");
+        let left = d.join("backup-2026-10-01.tar.gz.partial");
+        let snar = partial_snar_of(&d.join("backup-2026-10-01.tar.gz"));
+        let running = d.join("backup-2026-10-02_100000-i1.tar.zst.partial");
+        let others = ["backup-2026-10-01.tar.gz", "backup-2026-10-01.tar.gz.snar", "notes.partial", "backup-mine.tar.gz.partial", "target"];
+        for p in [&left, &snar, &running] { fs::write(p, b"x").unwrap(); }
+        for n in others { fs::write(d.join(n), b"x").unwrap(); }
+        let link = d.join("backup-2026-10-03.tar.gz.partial");
+        std::os::unix::fs::symlink(d.join("target"), &link).unwrap();
+        let out = File::open(&running).unwrap();
+        hold_partial(&out, &running).unwrap();
+        let notes = clear_leftovers(&d);
+        assert!(notes.len() == 1 && notes[0].contains("backup-2026-10-01.tar.gz.partial"), "{notes:?}");
+        assert!(!left.exists() && !snar.exists() && running.exists() && link.is_symlink());
+        assert!(others.iter().all(|n| d.join(n).exists()));
+        // Held no longer: a leftover, too. A file somebody removed before it was locked is no place to write to.
+        drop(out);
+        assert_eq!(clear_leftovers(&d).len(), 1);
+        let out = File::create(&left).unwrap();
+        fs::remove_file(&left).unwrap();
+        assert!(hold_partial(&out, &left).is_err());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_restore_that_stops_leaves_its_marker() {
+        if !(have("tar") && have("gzip")) { return; }
+        let base = fs::canonicalize(tmp("partial-restore")).unwrap();
+        let (img, target) = (base.join("backup-2026-10-01.tar.gz"), base.join("target"));
+        fs::create_dir(&target).unwrap();
+        sh(&format!("cd {0} && head -c 3000000 /dev/urandom > f && tar -czf {1} f && chmod 600 {1}", base.display(), img.display()));
+        let whole = fs::read(&img).unwrap();
+        let req = json!({"archive": img, "target": target, "confirm": target, "confirm_owner": true});
+        fs::write(&img, &whole[..whole.len() / 2]).unwrap();
+        let r = system_restore(&req);
+        assert_eq!(r["ok"], false, "{r}");
+        assert!(r["error"].as_str().unwrap().contains(RESTORE_INCOMPLETE), "{r}");
+        assert!(fs::read_to_string(target.join(RESTORE_INCOMPLETE)).unwrap().contains("backup-2026-10-01.tar.gz"));
+        fs::write(&img, &whole).unwrap();
+        assert_eq!(system_restore(&req)["ok"], true);
+        assert!(target.join("f").exists() && !target.join(RESTORE_INCOMPLETE).exists());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
     /// An increment may be made with another compressor or level than the image it continues: each image is
     /// its own stream, so the restore picks the decompressor per file.
     #[test]
@@ -2503,7 +2838,7 @@ mod tests {
         let dst = base.join("dst");
         fs::create_dir_all(&dst).unwrap();
         let t = fs::canonicalize(&dst).unwrap();
-        let r = system_restore(&json!({"archive": inc, "target": t, "confirm": t}));
+        let r = system_restore(&json!({"archive": inc, "target": t, "confirm": t, "confirm_owner": true}));
         assert_eq!(r["ok"], true, "{r}");
         assert_eq!(r["steps"], 2);
         assert_eq!(fs::read_to_string(dst.join("etc/a")).unwrap(), "2");
@@ -2531,14 +2866,14 @@ mod tests {
         let (ok_dst, bad_dst) = (base.join("ok"), base.join("bad"));
         for d in [&ok_dst, &bad_dst] { fs::create_dir_all(d).unwrap(); }
         let t = fs::canonicalize(&ok_dst).unwrap();
-        let r = system_restore(&json!({"archive": inc, "target": t, "confirm": t, "identity": k1}));
+        let r = system_restore(&json!({"archive": inc, "target": t, "confirm": t, "confirm_owner": true, "identity": k1}));
         assert_eq!(r["ok"], true, "{r}");
         assert_eq!(fs::read_to_string(ok_dst.join("etc/a")).unwrap(), "2");
         // The increment encrypted to another key: nothing may be unpacked from the full image first.
         fs::remove_file(&inc).unwrap();
         sh(&format!("tar -C {}/src -cf - etc | xz -c | age -r {r2} > {}", base.display(), inc.display()));
         let t = fs::canonicalize(&bad_dst).unwrap();
-        let r = system_restore(&json!({"archive": inc, "target": t, "confirm": t, "identity": k1}));
+        let r = system_restore(&json!({"archive": inc, "target": t, "confirm": t, "confirm_owner": true, "identity": k1}));
         assert_eq!(r["ok"], false, "{r}");
         assert!(r["error"].as_str().unwrap().contains("step 2 of 2"), "{r}");
         assert!(!bad_dst.join("etc").exists(), "the full image was unpacked before the increment was found unreadable: {r}");
@@ -2559,7 +2894,7 @@ mod tests {
         let dst = base.join("dst");
         fs::create_dir_all(&dst).unwrap();
         let t = fs::canonicalize(&dst).unwrap();
-        let res = system_restore(&json!({"archive": inc, "target": t, "confirm": t, "identity": text}));
+        let res = system_restore(&json!({"archive": inc, "target": t, "confirm": t, "confirm_owner": true, "identity": text}));
         assert_eq!(res["ok"], false, "{res}");
         assert!(res["error"].as_str().unwrap().contains("not what the file name says"), "{res}");
         assert!(!dst.join("etc").exists(), "{res}");
@@ -2577,7 +2912,7 @@ mod tests {
         let dst = base.join("dst");
         fs::create_dir_all(&dst).unwrap();
         let t = fs::canonicalize(&dst).unwrap();
-        let r = system_restore(&json!({"archive": inc, "target": t, "confirm": t}));
+        let r = system_restore(&json!({"archive": inc, "target": t, "confirm": t, "confirm_owner": true}));
         assert_eq!(r["ok"], false, "{r}");
         let e = r["error"].as_str().unwrap();
         assert!(e.contains("zstd") && e.contains("step 2 of 2") && e.contains("nothing was written"), "{e}");
@@ -2596,7 +2931,7 @@ mod tests {
         let dst = base.join("dst");
         fs::create_dir_all(&dst).unwrap();
         let t = fs::canonicalize(&dst).unwrap();
-        let r = system_restore(&json!({"archive": inc, "target": t, "confirm": t}));
+        let r = system_restore(&json!({"archive": inc, "target": t, "confirm": t, "confirm_owner": true}));
         assert_eq!(r["ok"], false, "{r}");
         assert!(r["error"].as_str().unwrap().contains("step 2 of 2"), "{r}");
         assert!(!dst.join("etc").exists(), "{r}");
@@ -2669,6 +3004,29 @@ mod tests {
     }
 
     #[test]
+    fn a_restored_file_is_replaced_whole_and_a_failed_one_is_listed() {
+        let base = tmp("atomic-copy");
+        let (src, dst) = (base.join("src"), base.join("dst"));
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(dst.join("blocked.json")).unwrap();  // a directory where a file should go
+        for f in ["a.json", "blocked.json", "linked.json"] { fs::write(src.join(f), "new").unwrap(); }
+        fs::write(dst.join("a.json"), "old").unwrap();
+        fs::write(base.join("dotfile"), "old").unwrap();
+        std::os::unix::fs::symlink(base.join("dotfile"), dst.join("linked.json")).unwrap();
+        let old = File::open(dst.join("a.json")).unwrap();
+        let mut c = Copier { atomic: true, ..Default::default() };
+        c.copy(&src, &dst, 0);
+        assert_eq!((c.files, c.skipped.len()), (2, 1), "{:?}", c.skipped);
+        assert!(c.skipped[0].contains("blocked.json"));
+        assert_eq!(fs::read_to_string(dst.join("a.json")).unwrap(), "new");
+        assert_eq!(std::io::read_to_string(old).unwrap(), "old");  // another file took its place
+        assert!(fs::symlink_metadata(dst.join("linked.json")).unwrap().is_symlink());
+        assert_eq!(fs::read_to_string(base.join("dotfile")).unwrap(), "new");
+        assert_eq!(fs::read_dir(&dst).unwrap().count(), 3);  // no temporary file left
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
     fn restore_strips_scene_programs_and_skips_old_grants() {
         let base = std::env::temp_dir().join(format!("centurion-strip-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
@@ -2676,7 +3034,14 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("A.json"), r#"{"name":"A","studio":{"after":"x","icon":"I","effect":"screen"}}"#).unwrap();
         fs::write(dir.join("B.json"), r#"{"name":"B","studio":{"icon":"I"}}"#).unwrap();
-        assert_eq!(strip_scene_commands(&dir), vec!["A".to_string()]);
+        // The GUI's parser reads these three; this one does not, or finds no object.
+        fs::write(dir.join("C.json"), r#"{"name":"\ud800","command":"x"}"#).unwrap();
+        fs::write(dir.join("D.json"), format!(r#"{{"command":"x","deep":{}{}}}"#, "[".repeat(200), "]".repeat(200))).unwrap();
+        fs::write(dir.join("E.json"), "[]").unwrap();
+        let (dropped, mut unreadable) = strip_scene_commands(&dir);
+        unreadable.sort();
+        assert_eq!((dropped, unreadable), (vec!["A".to_string()], vec!["C".to_string(), "D".to_string(), "E".to_string()]));
+        assert!(!dir.join("C.json").exists() && !dir.join("D.json").exists() && dir.join("B.json").exists());
         let a: Value = serde_json::from_str(&fs::read_to_string(dir.join("A.json")).unwrap()).unwrap();
         assert_eq!(a["studio"], json!({"icon": "I", "effect": "screen"}));
         // An old archive's grant is skipped by the restore's copier.

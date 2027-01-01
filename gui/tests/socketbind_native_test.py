@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the actual Open Ports address classifier without Qt or network access."""
-from pathlib import Path
-import subprocess, tempfile
-root = Path(__file__).resolve().parents[1]
+from native_runner import run
+
 code = r'''
 #include "socketbind.h"
 #include <cassert>
@@ -43,9 +42,4 @@ int main() {
  std::cout << "PASS: explicit scope boundaries, malformed data, IPv4-mapped IPv6, 100000 randomized roundtrips\n";
 }
 '''
-with tempfile.TemporaryDirectory() as td:
-    src=Path(td)/'test.cpp'; src.write_text(code)
-    for flags in [[], ['-O2'], ['-fsanitize=address,undefined','-fno-sanitize-recover=undefined','-fno-omit-frame-pointer','-no-pie']]:
-        exe=Path(td)/'test'
-        subprocess.run(['g++','-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(src),'-o',str(exe)],check=True)
-        subprocess.run([str(exe)],check=True)
+run(code)

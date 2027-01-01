@@ -5,9 +5,12 @@ These tests do NOT execute Rust or access hardware. Full verification needs
 cargo test, clippy and driver read-back on a supported Lenovo/NVIDIA machine.
 """
 from pathlib import Path
+import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'gui/tests'))
+from sourcebody import body  # noqa: E402
 
 def code(path):
     return (ROOT / path).read_text()
@@ -15,14 +18,14 @@ def code(path):
 class SourceGuardrails(unittest.TestCase):
     def test_memory_write_overflow_checked_before_any_gpu_access(self):
         s = code('crates/nvcurve/src/hal/limits.rs')
-        fn = s[s.index('pub fn set_clock_offsets('):s.index('pub fn reset_all_clock_offsets(')]
+        fn = body(s, 'pub fn set_clock_offsets(')
         self.assertIn('let mem_raw = mem_offset_mhz.map', fn)
         self.assertLess(fn.index('let mem_raw ='), fn.index('let n = nvml::ready()?'))
         self.assertNotIn('let raw = v.checked_mul(2)', fn)
 
     def test_no_success_on_gpu_write_without_mask_and_readback(self):
         s = code('crates/nvcurve/src/hal/vfcurve.rs')
-        fn = s[s.index('pub fn write_offsets('):s.index('fn write_domain(')]
+        fn = body(s, 'pub fn write_offsets(')
         self.assertIn('let invalid = crate::safety::validate_write', fn)
         self.assertIn('Cannot validate negative delta floor:', fn)
         self.assertIn('Cannot validate GPU V/F point mask:', fn)
@@ -32,7 +35,7 @@ class SourceGuardrails(unittest.TestCase):
 
     def test_reset_surfaces_partial_failures(self):
         s = code('crates/nvcurve/src/hal/limits.rs')
-        fn = s[s.index('pub fn reset_all_clock_offsets('):s.index('// ── clock event')]
+        fn = body(s, 'fn reset_offsets<')
         for fragment in ['let mut errors = Vec::new()', 'cannot enumerate all memory/graphics P-states',
                          'cannot inspect offset', 'reset read-back is', 'legacy memory reset failed',
                          'incomplete NVML reset:']:
@@ -41,7 +44,7 @@ class SourceGuardrails(unittest.TestCase):
 
     def test_disk_write_bps_excludes_reads(self):
         s = code('crates/centurion-helpers/src/iorate.rs')
-        fn = s[s.index('pub fn passive_bps('):s.index('fn load_probe(')]
+        fn = body(s, 'pub fn passive_bps(')
         self.assertIn('let (wsect, io_ticks) = (f[6], f[9])', fn)
         self.assertIn('u128::from(wsect) * 512', fn)
         self.assertNotIn('rsect + wsect', fn)

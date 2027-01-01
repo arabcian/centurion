@@ -3,6 +3,7 @@
 
 #include "privileged.h"
 #include "theme.h"
+#include "userhelper.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -142,9 +143,9 @@ void NvRegDialog::load(bool keepEdits) {
         finishLoad();
     });
     connect(p, &QProcess::finished, this, [this, p, keepEdits](int code, QProcess::ExitStatus exit) {
-        const QByteArray out = p->readAllStandardOutput().trimmed();
+        const QByteArray out = p->readAllStandardOutput();
         p->deleteLater();
-        const QJsonObject d = QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object();
+        const QJsonObject d = userhelper::lastJsonLine(out);
         if (exit == QProcess::NormalExit && code == 0 && d.value(QStringLiteral("ok")).toBool()) {
             if (!keepEdits) rows_.clear();
             else status_->clear();

@@ -111,7 +111,7 @@ class EvidenceLabIntegration(unittest.TestCase):
 
     def test_test_targets_exist(self):
         c=src('gui/CMakeLists.txt')
-        assert 'centurion-diagnostictools-test' in c and 'add_test(NAME diagnostictools' in c
+        assert 'centurion_add_test(centurion-diagnostictools-test TEST diagnostictools ' in c
         r=src('crates/centurion-helpers/src/health_diagnostics.rs')
         for case in ['cpu_identifiers_do_not_infer_ccd','xid_154_only_preceding_same_gpu','radio_ledger_groups_device_without_inventing_hardware_ids',
                      'components_group_kernel_records_without_repeating_other_tabs','every_disk_file_system_is_a_volume']:

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Source-only regression guards, NOT a substitute for Qt compilation or device QA."""
 from pathlib import Path
+from sourcebody import whole
 ROOT = Path(__file__).resolve().parents[2]
 BASE = ROOT / 'gui/src'
-read = lambda name: (BASE / name).read_text()
+read = lambda name: whole(BASE / name)
 files = {n: read(n) for n in ('hometab.cpp', 'ryzentab.cpp', 'nvidiatab.cpp',
         'optimizetab.cpp', 'overviewpage.cpp', 'healthtab.cpp', 'scenestab.cpp',
         'lightingtab.cpp', 'fwattrtab.cpp', 'experimentalui.h', 'theme.cpp', 'ryzenadvanced.cpp')}
@@ -26,12 +27,12 @@ checks = {
  'Health reports from real overview helper': 'userhelper::run(req' in files['overviewpage.cpp'] and 'rebuildCards(cards)' in files['overviewpage.cpp'],
  'Health actions have actual destinations': all(t in files['healthtab.cpp'] for t in ['"smart"', '"tools"', '"klog"', 'showPage(page)']),
  'Scenes dynamic editor preserved': 'saveCurrent()' in files['scenestab.cpp'],
- 'Lighting physical keyboard retained': 'new KeyboardView' in files['lightingtab.cpp'] and 'new Flanks(side(fxBox, memory), kbBox, side(settings, dev)' in files['lightingtab.cpp'],
+ 'Lighting physical keyboard retained': 'new KeyboardView' in files['lightingtab.cpp'] and 'new Flanks(LightingPages::side(fxBox, memory), kbBox, LightingPages::side(settings, dev)' in files['lightingtab.cpp'],
  'Firmware discovery and safety checks retained': all(t in files['fwattrtab.cpp'] for t in ['FwattrTab::discover()', 'refreshLockState()', 'applyAll()', 'readOnlyAttr']),
  'Studio design tokens and task layouts present': all(t in files['theme.cpp'] for t in ['QWidget#expShell', 'QToolButton#expDisclosure', 'QTabWidget#expPageStack']) and all(t in (files['hometab.cpp'] + files['scenestab.cpp'] + files['lightingtab.cpp']) for t in ['homeWorkspace','scenesWorkspace','lightingWorkspace']),
  'Original callbacks unchanged for operations': all(t in files['hometab.cpp'] for t in ['&HomeTab::refreshLive', 'applyProfile(', 'setFanTarget(']),
- 'Health overview uses one full-width column order in both modes': 'outer->addWidget(hero);' in files['overviewpage.cpp'] and 'healthWorkspace' not in files['overviewpage.cpp'],
- 'Optimize lends its controls to the Studio page by name': 'studio_ = new optimizestudio::Page(this, groups_, {calBtn, inspectMenu, fieldBtn, weightsBtn});' in files['optimizetab.cpp'],
+ 'Health overview uses one full-width column order in both modes': 'outer->addWidget(buildVerdict(more));' in files['overviewpage.cpp'] and 'healthWorkspace' not in files['overviewpage.cpp'],
+ 'Optimize lends its controls to the Studio page by name': 'studio_ = new optimizestudio::Page(this, groups_, {calBtn, inspectMenu, fieldBtn, weightsBtn, back_, forward_});' in files['optimizetab.cpp'],
 }
 for key, ok in checks.items():
     if not ok: raise AssertionError(key)

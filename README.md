@@ -11,7 +11,7 @@ Native Qt 6 / C++ interface · Rust privileged helpers · OpenRC and systemd · 
 >
 > **Help us support your laptop:** run [`lpm-collect.sh`](#help-improve-centurion-and-add-your-model) and share the reviewed hardware report. It is one of the most useful ways to contribute, even without writing code.
 
-[Install](#install) · [Requirements](#requirements) · [Supported hardware](#supported-hardware) · [Add your model](#help-improve-centurion-and-add-your-model) · [Handbook](docs/HANDBOOK.md) · [Changelog](CHANGELOG.md)
+[Install](#install) · [Requirements](#requirements) · [Supported hardware](#supported-hardware) · [Add your model](#help-improve-centurion-and-add-your-model) · [Tutorial](docs/TUTORIAL.md) · [Handbook](docs/HANDBOOK.md) · [Changelog](CHANGELOG.md)
 
 > [!WARNING]
 > Centurion can change low-level hardware, firmware and kernel settings. Back up your configuration and read [DISCLAIMER.md](DISCLAIMER.md) before applying changes. This is an independent community project, not affiliated with or endorsed by Lenovo. Lenovo, Legion, LOQ, IdeaPad, Legion Space and Vantage are Lenovo trademarks.
@@ -94,7 +94,8 @@ The installer builds the Rust helpers and GUI, installs to `/usr` and sets up th
 - LLVM/Clang: `sudo bash install-clang.sh` (requires clang; uses lld and llvm-profdata when available).
 - Faster build: `sudo bash install.sh --no-pgo`. Portable build: add `--no-native`.
 - Update from the same branch: `git pull --ff-only`, then run the installer again.
-- Uninstall: `sudo bash uninstall.sh`.
+- Uninstall: `sudo bash uninstall.sh`. Settings, histories and logs stay; with `--purge` it asks about each group of them.
+- Delete stored data at any time: `sudo centurion-purge` asks group by group; `--list` shows the groups with their tool and kind, and `--delete history,logs --keep games` picks by either. BIOS memory backups and system images are never deleted.
 
 ### Distribution packages
 
@@ -134,7 +135,7 @@ Centurion is the successor to LPM. Install **over** the old installation; do not
 3. Open **Home → Device info…** to review the recognized model and capabilities.
 4. Keep boot-time tuning disabled until you have tested the settings on your machine.
 
-[First ten minutes in the Handbook](docs/HANDBOOK.md#1-first-ten-minutes)
+[Getting started](docs/TUTORIAL.md) ([Türkçe](docs/TUTORIAL_TR.md)) · [First ten minutes in the Handbook](docs/HANDBOOK.md#1-first-ten-minutes)
 
 ## Supported hardware
 
@@ -225,7 +226,7 @@ Health Center is a diagnostic and administration workspace, not just a sensor di
 - **Network protection:** live connections, nftables firewall, IP blacklist, Wine/.exe guard, open ports, connection logs and network lookup tools.
 - **Maintenance:** alerts and history, searchable console, configuration and system-image backups, optional incremental/encrypted backups, verification and restore.
 
-Reports distinguish unavailable evidence from healthy results. Selected histories are sampled locally by the user-session health collector and, if enabled, the boot recorder; the application does not upload them.
+Reports distinguish unavailable evidence from healthy results. Selected histories are sampled locally by the user-session health collector and, if enabled, the boot recorder; the application does not upload them. The collector also records while the window is closed (process names among it); Health Center → Background Record… turns that off or deletes the record.
 
 Details: [Health Center](docs/HEALTH_CENTER_FEATURES.md) · [Health diagnostics](docs/HEALTH_DIAGNOSTICS.md)
 
@@ -241,6 +242,7 @@ Details: [Health Center](docs/HEALTH_CENTER_FEATURES.md) · [Health diagnostics]
 | `centurion-intel-uv` | Intel undervolt operations |
 | `centurion-display` | Display mode, brightness and audio controls |
 | `centurion-netguard` | Network guard service and lookups |
+| `centurion-purge` | Delete stored data, chosen by tool or by kind (settings, history, logs…) |
 | `centurion-safe-mode` | Attempt to restore safe runtime settings |
 | `centurion-export` | Prometheus/MQTT metrics, including supported headless metrics |
 
@@ -297,7 +299,7 @@ ctest --test-dir gui/build --output-on-failure
 ```
 
 All CI checks on your own computer, without root: `scripts/ci-local.sh`. To test several pull requests in one round,
-merged into `experimental` in a worktree of their own: `scripts/ci-local.sh --prs 71 72`. `--base main` uses the 0.9.1 line instead.
+merged into `experimental` in a worktree of their own: `scripts/ci-local.sh --prs 71 72`. `--base main` uses the 0.9.x line instead.
 
 CI includes Rust and GUI checks. Passing software tests does not qualify a hardware write on a new model. How to help: [CONTRIBUTING.md](CONTRIBUTING.md). Security problems: [SECURITY.md](SECURITY.md).
 

@@ -1,4 +1,6 @@
 #include "pageparts.h"
+#include "diagsources.h"
+#include "guisettings.h"
 #include "operationevents.h"
 #include "glyphs.h"
 #include "privileged.h"
@@ -11,7 +13,6 @@
 #include <QColor>
 #include <QComboBox>
 #include <QDateTime>
-#include <QDir>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonArray>
@@ -70,13 +71,11 @@ namespace coolingreminder {
 
 // The same place the tool uses: $XDG_STATE_HOME/centurion, else ~/.local/state/centurion.
 QString storePath() {
-    const QString base = qEnvironmentVariableIsEmpty("XDG_STATE_HOME") ? QDir::homePath() + QStringLiteral("/.local/state")
-                                                                       : qEnvironmentVariable("XDG_STATE_HOME");
-    return base + QStringLiteral("/centurion/cooling.json");
+    return diagsrc::stateDir() + QStringLiteral("/cooling.json");
 }
 
 QString settingsPath() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini");
+    return guisettings::file();
 }
 
 qint64 lastCleanRun(const QByteArray &store) {

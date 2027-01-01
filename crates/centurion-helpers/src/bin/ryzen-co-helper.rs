@@ -341,79 +341,84 @@ fn run() -> Value {
         Some(Value::Object(m)) => m,
         _ => return json!({"ok": false, "error": "params must be a JSON object"}),
     };
-    if matches!(op,"advanced_read"|"advanced_trial"|"advanced_preset") {
-        if op!="advanced_read" {
-            if let Some(error)=bootguard::should_skip() {return json!({"ok":false,"error":error})}
-        }
-        if let Some(r)=refuse_during_calibration() {return r}
-        return trial::preset::run(params,op).unwrap_or_else(|error|json!({"ok":false,"error":error}));
+    match op {
+        "advanced_read" | "advanced_trial" | "advanced_preset" => advanced(op, params),
+        "aod_inventory" => read_aod_inventory(),
+        "curve_capabilities" => curve_capabilities(),
+        "readback_status" => readback_status(),
+        "preview" => preview(obj.get("action").and_then(Value::as_str).unwrap_or(""), params).unwrap_or_else(|Invalid(m)|
+            json!({"ok": false, "dry_run": true, "error": format!("invalid request: {m}")})),
+        "monitor_stream" => monitor_stream(params),
+        "pm_telemetry_stream" => pm_telemetry_stream(),
+        "read_curve" => read_curve(),
+        "probe" => refuse_during_calibration().unwrap_or_else(|| with_co_lock(probe)),
+        "trial_keep" | "trial_revert" | "trial_status" => trial::control(op, params).unwrap_or_else(failed),
+        "set_coall" | "set_coper_batch" | "reset" => write_curve(&req, params, op, timed),
+        _ => json!({"ok": false, "error": format!("unknown op: {op}")}),
     }
-    if op == "aod_inventory" {
-        let _guard=match calctx::hardware_lock() {
-            Ok(lock)=>lock, Err(error)=>return json!({"ok":false,"error":error}),
-        };
-        if let Some(r)=refuse_during_calibration() {return r}
-        return aod_inventory::read().unwrap_or_else(|error|json!({"ok":false,"error":error}));
-    }
-    if op == "curve_capabilities" {
-        if let Some(r)=refuse_during_calibration() {return r}
-        let _lock = match calctx::hardware_lock() {
-            Ok(lock) => lock, Err(error) => return json!({"ok":false,"error":error}),
-        };
-        let limits = pmtable::sample();
-        let mobile: Vec<_> = limits["limits"].as_array().into_iter().flatten()
-            .filter(|v| matches!(v["name"].as_str(),Some("STAPM"|"PPT fast"|"PPT slow"|"APU slow"))).collect();
-        let matrix=smu::advanced::inventory();
-        let features=&matrix["features"];
-        let policy=|name:&str| {
-            if features[name]["mapped"]!=true {"unavailable"}
-            else if features[name]["experimental_chiplet"]==true {"experimental_chiplet_trial_keep"}
-            else if features[name]["write_profile"]!=true {"read_only"}
-            else if name=="ppt" {"qualified_reduction_trial_only"}
-            else {"qualified_trial_only"}
-        };
-        let candidates=|names:&[&'static str]| names.iter().copied()
-            .filter(|name|features[*name]["mapped"]==true).collect::<Vec<_>>();
-        return json!({"ok":true,"cpu":readback_status(),"bios":machine::info().bios.version,
-            "hardware_matrix":matrix,
-            "factory":smu::advanced::factory_limits().unwrap_or_else(|error|json!({"error":error})),
-            "pm":limits,"mobile_limits":mobile,"mobile_trials":candidates(&["stapm","fast","slow"]),
-            "curve_shaper":{"rows":5,"columns":3,"read":if features["shaper"]["mapped"]==true {"advanced_read"} else {"unavailable"},"write":policy("shaper")},
-            "igpu_co":policy("igpu"),"live_pbo_write":policy("ppt"),
-            "pbo_trials":candidates(&["ppt","tdc","edc","tctl","scalar","fmax"]),"boot_hold":bootguard::should_skip(),
-            "aod":memory_spd::discover_aod()});
-    }
-    if op == "readback_status" { return readback_status(); }
-    if op == "preview" {
-        let action = obj.get("action").and_then(Value::as_str).unwrap_or("");
-        return preview(action, params).unwrap_or_else(|Invalid(m)|
-            json!({"ok": false, "dry_run": true, "error": format!("invalid request: {m}")}));
-    }
-    if op == "monitor_stream" { return monitor_stream(params); }
-    if op == "pm_telemetry_stream" { return pm_telemetry_stream(); }
-    if matches!(op, "read_curve" | "probe") {
-        if op == "probe" {
-            if let Some(r) = refuse_during_calibration() { return r; }
-        }
-        // Share the lock with CO writers so a reset/batch cannot split the snapshot.
-        let _lock = match helper_lock(CO_LOCK) {
-            Ok(lock) => lock,
-            Err(error) => return json!({"ok": false, "error": error}),
-        };
-        if op == "probe" { return probe(); }
-        return match smu::read_curve() {
-            Ok(offsets) => json!({"ok": true, "live_readback": true, "offsets": offsets}),
-            Err(error) => json!({"ok": false, "error": error}),
-        };
-    }
-    let is_trial_control = matches!(op, "trial_keep" | "trial_revert" | "trial_status");
-    if !is_trial_control && !matches!(op, "set_coall" | "set_coper_batch" | "reset") {
-        return json!({"ok": false, "error": format!("unknown op: {op}")});
-    }
-    if is_trial_control {
-        return trial::control(op, params).unwrap_or_else(|error| json!({"ok": false, "error": error}));
-    }
+}
 
+fn failed(error: String) -> Value { json!({"ok": false, "error": error}) }
+
+fn advanced(op: &str, params: &Map<String, Value>) -> Value {
+    if op != "advanced_read" {
+        if let Some(error) = bootguard::should_skip() { return failed(error); }
+    }
+    if let Some(r) = refuse_during_calibration() { return r; }
+    trial::preset::run(params, op).unwrap_or_else(failed)
+}
+
+fn read_aod_inventory() -> Value {
+    let _guard = match calctx::hardware_lock() { Ok(lock) => lock, Err(error) => return failed(error) };
+    if let Some(r) = refuse_during_calibration() { return r; }
+    aod_inventory::read().unwrap_or_else(failed)
+}
+
+fn curve_capabilities() -> Value {
+    if let Some(r) = refuse_during_calibration() { return r; }
+    let _lock = match calctx::hardware_lock() { Ok(lock) => lock, Err(error) => return failed(error) };
+    let limits = pmtable::sample();
+    let mobile: Vec<_> = limits["limits"].as_array().into_iter().flatten()
+        .filter(|v| matches!(v["name"].as_str(),Some("STAPM"|"PPT fast"|"PPT slow"|"APU slow"))).collect();
+    let matrix=smu::advanced::inventory();
+    let features=&matrix["features"];
+    let policy=|name:&str| {
+        if features[name]["mapped"]!=true {"unavailable"}
+        else if features[name]["experimental_chiplet"]==true {"experimental_chiplet_trial_keep"}
+        else if features[name]["write_profile"]!=true {"read_only"}
+        else if name=="ppt" {"qualified_reduction_trial_only"}
+        else {"qualified_trial_only"}
+    };
+    let candidates=|names:&[&'static str]| names.iter().copied()
+        .filter(|name|features[*name]["mapped"]==true).collect::<Vec<_>>();
+    json!({"ok":true,"cpu":readback_status(),"bios":machine::info().bios.version,
+        "hardware_matrix":matrix,
+        "factory":smu::advanced::factory_limits().unwrap_or_else(|error|json!({"error":error})),
+        "pm":limits,"mobile_limits":mobile,"mobile_trials":candidates(&["stapm","fast","slow"]),
+        "curve_shaper":{"rows":5,"columns":3,"read":if features["shaper"]["mapped"]==true {"advanced_read"} else {"unavailable"},"write":policy("shaper")},
+        "igpu_co":policy("igpu"),"live_pbo_write":policy("ppt"),
+        "pbo_trials":candidates(&["ppt","tdc","edc","tctl","scalar","fmax"]),"boot_hold":bootguard::should_skip(),
+        "aod":memory_spd::discover_aod()})
+}
+
+/// Shares the lock with CO writers so a reset/batch cannot split the snapshot.
+fn with_co_lock(read: impl FnOnce() -> Value) -> Value {
+    match helper_lock(CO_LOCK) {
+        Ok(_lock) => read(),
+        Err(error) => failed(error),
+    }
+}
+
+fn read_curve() -> Value {
+    with_co_lock(|| match smu::read_curve() {
+        Ok(offsets) => json!({"ok": true, "live_readback": true, "offsets": offsets}),
+        Err(error) => failed(error),
+    })
+}
+
+/// A write of offsets, for good or (`timed`) as a trial: refusals first, then the lock, then the write.
+fn write_curve(req: &Value, params: &Map<String, Value>, op: &str, timed: bool) -> Value {
+    let scene = req.get("scene").and_then(Value::as_bool) == Some(true);
     let (spec, write) = match smu::host_spec().map_err(Invalid)
         .and_then(|spec| parse_write(op, params, spec).map(|write| (spec, write))) {
         Ok(plan) => plan,
@@ -424,13 +429,13 @@ fn run() -> Value {
         return json!({"ok": false, "error": format!("Offsets below {CO_EXTREME_THRESHOLD} require explicit confirmation"),
             "requires_extreme_confirmation": true, "extreme_threshold": CO_EXTREME_THRESHOLD});
     }
-    if op != "reset" && obj.get("scene").and_then(Value::as_bool) == Some(true) {
+    if op != "reset" && scene {
         if let Some(error) = bootguard::should_skip() {
             return json!({"ok":false,"boot_guard":true,"error":error});
         }
     }
     if op != "reset" {
-        if let Some(r) = unlock::refuse(&req) { return r; }
+        if let Some(r) = unlock::refuse(req) { return r; }
     }
     let _lock = match helper_lock(CO_LOCK) {
         Ok(l) => l,
@@ -443,10 +448,9 @@ fn run() -> Value {
         return json!({"ok": false, "error": error});
     }
     let profile = params.get("profile").and_then(Value::as_str).filter(|n| !n.is_empty() && n.len() <= 64);
-    let skip_unchanged = obj.get("scene").and_then(Value::as_bool) == Some(true)
-        && profile.is_some() && !timed && op != "reset";
+    let skip_unchanged = scene && profile.is_some() && !timed && op != "reset";
     let mut out = apply(op, timed, &write, spec, skip_unchanged, smu::read_curve, Smu::open)
-        .unwrap_or_else(|error| json!({"ok": false, "error": error}));
+        .unwrap_or_else(failed);
     if out.get("verification_class").is_none() {out["verification_class"]=out["verification"].clone();}
     report_verification(op, profile, &out);
     if op == "reset" && out["ok"] == true {
@@ -459,32 +463,33 @@ fn run() -> Value {
     if out["ok"] != true && !(timed && out.get("rollback_verification").is_some()) {
         update_after_failure(&out);
     }
-
-    if out["ok"] == true {
-        // Keep the context current even when the matching curve was applied elsewhere.
-        let values = if let Ok(offsets) = serde_json::from_value(out["offsets"].clone()) {
-            record_readback(&offsets)
-        } else {
-            record_state(op, params)
-        };
-        if out["unchanged"] == true { return out; }
-        let rec = |state: &str| centurion_helpers::ocjournal::record_values("cpu_co", state, values.as_ref());
-        // Curve journal (Health → Curve stability). A saved profile applied by name (scenes, tray) is
-        // journalled by that name, like the Intel and NVIDIA helpers, so the curve guard can offer it back.
-        match (op, profile) {
-            ("reset", _) => centurion_helpers::ocjournal::record("cpu_co", "reset"),
-            ("set_coall", p) => match (params.get("value").and_then(Value::as_i64), p) {
-                (Some(0), _) => centurion_helpers::ocjournal::record("cpu_co", "reset"),
-                (Some(_), Some(n)) => rec(&format!("profile:{n}")),
-                (Some(v), None) => rec(&format!("all-core {v}")),
-                (None, _) => {}
-            },
-            ("set_coper_batch", Some(n)) => rec(&format!("profile:{n}")),
-            ("set_coper_batch", None) => rec("per-core"),
-            _ => {}
-        }
-    }
+    if out["ok"] == true { record_applied(op, params, profile, &out); }
     out
+}
+
+/// Keeps the context current even when the matching curve was applied elsewhere, and journals the curve
+/// (Health → Curve stability). A saved profile applied by name (scenes, tray) is journalled by that name, like the
+/// Intel and NVIDIA helpers, so the curve guard can offer it back.
+fn record_applied(op: &str, params: &Map<String, Value>, profile: Option<&str>, out: &Value) {
+    let values = if let Ok(offsets) = serde_json::from_value(out["offsets"].clone()) {
+        record_readback(&offsets)
+    } else {
+        record_state(op, params)
+    };
+    if out["unchanged"] == true { return; }
+    let rec = |state: &str| centurion_helpers::ocjournal::record_values("cpu_co", state, values.as_ref());
+    match (op, profile) {
+        ("reset", _) => centurion_helpers::ocjournal::record("cpu_co", "reset"),
+        ("set_coall", p) => match (params.get("value").and_then(Value::as_i64), p) {
+            (Some(0), _) => centurion_helpers::ocjournal::record("cpu_co", "reset"),
+            (Some(_), Some(n)) => rec(&format!("profile:{n}")),
+            (Some(v), None) => rec(&format!("all-core {v}")),
+            (None, _) => {}
+        },
+        ("set_coper_batch", Some(n)) => rec(&format!("profile:{n}")),
+        ("set_coper_batch", None) => rec("per-core"),
+        _ => {}
+    }
 }
 
 /// Leaves a mismatched or unavailable live verification for the desktop session to

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Native, hardware-independent tests of the product-report features that need no Qt:
 scene apply summary, next-boot read-back check, Spectrum → 4-zone preview, V/F coverage, frametime direction."""
-from pathlib import Path
-import subprocess, tempfile
-root = Path(__file__).resolve().parents[1]
+from native_runner import run
+
 code = r'''
 #include "sceneapplysummary.h"
 #include "nextbootcheck.h"
@@ -73,10 +72,4 @@ int main() {
     cmp.delta = {-0.5, 0, 0, 3, 0};  assert(frametimepair::direction(cmp) == frametimepair::Direction::Consistent);
 }
 '''
-with tempfile.TemporaryDirectory() as tmp:
-    src = Path(tmp) / 'test.cpp'; src.write_text(code)
-    for flags in [[], ['-O2'], ['-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-fno-omit-frame-pointer']]:
-        exe = Path(tmp) / 'test'
-        subprocess.run(['g++', '-std=c++20', '-Wall', '-Wextra', '-Werror', *flags, '-I', str(root / 'src'), str(src), '-o', str(exe)], check=True)
-        subprocess.run([str(exe)], check=True)
-        print('PASS:', ' '.join(flags) or 'normal')
+run(code)

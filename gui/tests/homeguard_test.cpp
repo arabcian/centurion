@@ -673,6 +673,16 @@ static void quitting() {
     CHECK(idle(h));
     reset(h);
     CHECK(w.prepareForSignalExit() && writes().isEmpty());  // nothing to return
+    {   // A firmware update being written holds the exit until it ends.
+        QProcess update(&w);
+        update.setObjectName("firmwareUpdateProcess");
+        update.start("sleep", {"60"});
+        CHECK(update.waitForStarted());
+        CHECK(w.activeOperations().contains("Firmware update") && !w.prepareForSignalExit());
+        update.kill();
+        CHECK(update.waitForFinished());
+        CHECK(!w.activeOperations().contains("Firmware update") && w.prepareForSignalExit());
+    }
     armLow(h);
     w.returnFansAtSessionEnd();
     CHECK(!h.fanBusy() && !h.hasGuardedFans() && writes() == RECOVERY);

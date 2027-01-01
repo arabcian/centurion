@@ -26,11 +26,11 @@ jobs:
       # The tests of the GPU stress tool run in the gpustress job. No cache here: the dependencies compile in seconds.
       - run: cargo test --workspace --exclude centurion-gpustress --locked
       # As root in a private mount namespace: the real helper, its rollback timer and its state files; and a made-up 16IRX8.
-      - name: Optimize trial goes back on its own, firmware writes of the 16IRX8
+      - name: Optimize trial goes back on its own, firmware writes of the 16IRX8, configuration restore
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo --preserve-env=CENTURION_REQUIRE_NAMESPACE
           CENTURION_REQUIRE_NAMESPACE: 1
-        run: cargo test --locked -p centurion-helpers --test tune_trial --test kwcn54_writes
+        run: cargo test --locked -p centurion-helpers --test tune_trial --test kwcn54_writes --test backup_restore --test game_cgroup
       # The same programs once more on a made-up laptop: packages run them on real ones, and none may read the machine it runs on.
       - name: Tests on a made-up 16IRX8
         env:
@@ -81,6 +81,7 @@ jobs:
       - run: python3 gui/tests/console_watch_static_test.py
       - run: python3 gui/tests/review_98a6bee_static_test.py
       - run: python3 gui/tests/scenes_audit_static_test.py
+      - run: python3 gui/tests/sysadmin_ops_static_test.py
       - run: python3 gui/tests/chartaxis_native_test.py
       - run: python3 gui/tests/integerunits_native_test.py
       - run: python3 gui/tests/workspacefields_native_test.py
@@ -133,9 +134,37 @@ jobs:
       - run: python3 tests/gentoo_manifest_static_test.py
       - run: python3 tests/packaging_static_test.py
       - run: python3 tests/test_lpm_collect.py
+      - run: python3 tests/test_purge.py
       - run: python3 tests/test_lpm_collect_privacy.py
+      - run: python3 tests/test_sysdump_privacy.py
       - run: python3 tests/test_nov2026_security_fixes_static.py
       - run: python3 tests/test_security_2026_12_24.py
+      - run: python3 gui/tests/boot_preset_home_ui_static_test.py
+      - run: python3 gui/tests/ci_python_list_test.py
+      - run: python3 gui/tests/co_reboot_native_test.py
+      - run: python3 gui/tests/co_walk_native_test.py
+      - run: python3 gui/tests/experimental_layout_static_test.py
+      - run: python3 gui/tests/experimental_ui_static_test.py
+      - run: python3 gui/tests/gui_stage1_static_test.py
+      - run: python3 gui/tests/gui_stage2_static_test.py
+      - run: python3 gui/tests/gui_stage3_static_test.py
+      - run: python3 gui/tests/gui_stage4_static_test.py
+      - run: python3 gui/tests/navigationtargets_static_test.py
+      - run: python3 gui/tests/optimization_home_test.py
+      - run: python3 gui/tests/smarttrend_native_test.py
+      - run: python3 gui/tests/sourcebody_test.py
+      - run: python3 gui/tests/studio_v4_static_test.py
+      - run: python3 gui/tests/theme_palettes_static_test.py
+      - run: python3 gui/tests/title_case_static_test.py
+      - run: python3 gui/tests/toolcatalog_static_test.py
+      - run: python3 gui/tests/tur37_smart_static_test.py
+      - run: python3 gui/tests/tur38_scene_lifecycle_static_test.py
+      - run: python3 gui/tests/tur42_calibration_safety_static_test.py
+      - run: python3 tests/test_algorithm_guardrails_static.py
+      - run: python3 tests/test_compare_autotune_timings.py
+      - run: python3 tests/test_evidence_lab_static.py
+      - run: python3 tests/test_health_diagnostics_contract.py
+      - run: python3 tests/test_lpm_collect_gentoo.py
 
   # The build of the interface and its tests: only for pull requests that can change them, and after every merge.
   changes:

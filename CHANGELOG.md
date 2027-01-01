@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [0.9.2] - 2027-01-01
+
+Published as a beta.
+
+### Documentation
+- **A tutorial for the first days:** [English](docs/TUTORIAL.md) and [Turkish](docs/TUTORIAL_TR.md), from the installation to the first own setup.
+- The old work notes in `docs/` are one file now, `docs/archive.tar.xz`. Reviews and screenshots that nothing used any more left the repository.
+
 ### Fixed: packages and the clang build
 - **`install-clang.sh` works again.** It stopped with "Permission denied" before it built anything, because `install.sh` is not marked as executable.
 - **Clang PGO:** when the training leaves a profile that `llvm-profdata` cannot read, the installer builds without it, as it already does when there is
@@ -12,10 +20,59 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   build, not after the first half of it.
 - **`centurion-health-collector`** gets the same hardening as the window: stack protector, FORTIFY, full RELRO, CET. The Debian 13 package
   had none of it; elsewhere it depended on the distribution's own flags.
-- **Arch:** the `centurion` package builds the current main (22e41bc). Neither package makes an empty `-debug` package any more.
+- **Arch:** neither package makes an empty `-debug` package any more.
 - **Fedora:** the helpers are built without the debug information that rpm removed again.
 - **Arch, Fedora, Debian:** Python 3, which the hardware report (`centurion-collect`) needs, is an optional or recommended package now.
 - **Gentoo:** `metadata.xml` describes `USE=clang` and is valid again.
+
+### Fixed: findings of the December security, privacy and stability audit
+- **System backup:** an image that fails its verification is marked. No increment continues it, and "keep the newest" removes it before any good image.
+- **OpenRC modules file:** added lines may only set module names and plain module arguments; a command hidden in the quotes was accepted before.
+- **modprobe settings:** a backslash can no longer hide an `install` command from the check.
+- **sysctl and udev settings:** `fs.binfmt_misc` keys are refused; they can register an interpreter that setuid programs run through.
+- **Configuration restore:** a scene file that cannot be read is left out and named, instead of being restored with the program it may start.
+- **Configuration restore:** files that could not be restored are shown, a restore that stops halfway names the system files it already replaced, and a crash can no longer leave a user file half-written.
+- **Crash and boot history:** the record is kept under its size limit by dropping the oldest boots, and a file that cannot be read is set aside. It was replaced by an empty one before.
+- **Firmware updates (fwupd):** Quit in the tray and a logout wait while an update is written; Centurion could close and end it before.
+- **System backup:** the page warns when the image is not encrypted, and asks first when the folder's filesystem cannot keep it from other users.
+- **Crash records:** the archive of kernel crash logs (`/var/lib/centurion/pstore`) is readable by root only; existing files are tightened too.
+- **Game history:** `game-sessions.jsonl` is readable by you only, and Optimizations → Game launch has a button to delete it.
+- **Uninstalling:** the list of data that stays is complete, and the Arch, Debian, Fedora and Gentoo packages show it too.
+- **Traffic per program:** the Traffic tab can delete the saved totals, also while counting is on.
+- **`centurion-sysdump.py`:** MAC addresses, disk ids, UUIDs, asset tags and the host name are left out or replaced, and the file is for root only.
+- **System restore:** asks first when an image does not belong to root, because somebody else may have changed it.
+- **Calibration with `--dir`:** the test files in a folder of yours can no longer be redirected to another place through a link.
+- The memory test puts a record on file when it starts, so a machine that goes down during the test shows as such afterwards.
+- A record that is there but cannot be read (data used per program, tuning outcomes, memory and CPU test history) is no longer replaced by an empty one: the helpers set it aside as `.unreadable`, the tests leave it and say the result was not saved.
+- The diagnostics report also hides the user name in `/run/media` and `/media` paths, unlabelled UUIDs and the host name in systemd's boot message; WMI GUIDs stay readable.
+- **Health Center:** Background Record… turns off the sampling done while the window is closed, and deletes that record. It stays on by default.
+- The dGPU wake and battery histories and the exported kernel log and connection lists are readable by you only.
+- **System restore:** a restore that stops halfway leaves `CENTURION-RESTORE-INCOMPLETE` in the target and says so; it is removed when the restore finishes.
+- **Start at login:** Centurion asks its helper a second time, with more patience, before it takes a slow answer for an unsupported machine and closes.
+- **Game history:** the last 500 sessions are kept, older ones are removed.
+- **System backup:** the unfinished image a power cut or a kill leaves behind is removed when the next backup starts in that folder. It blocked every full image of the same day.
+- `centurion-purge` and `uninstall.sh --purge` delete stored data by tool or by kind (settings, history, logs, results…). They ask about each group, keep by default and never touch BIOS memory backups or system images.
+
+### Added: back and forward on the Optimizations page
+- An arrow at each side of the Apply key goes back to the view, group or preset you came from, and forward again. It also leads back to
+  the page you opened Optimizations from. Changes that wait stay as they are, and nothing is written. *Alt+Left* and *Alt+Right* take the same steps now;
+  they went from page to page only.
+
+### Changed: the PCIe link speed is set in Health Center only
+- **Optimize no longer has *PCIe link speed cap · device 1–4*.** When the kernel refused a value, the row gave the same message for every choice and
+  dropped the reason. It also offered steps that a device slower than its port cannot use. Health Center → Misc → PCIe → *Edit settings…* sets the
+  same thing as a PCIe generation: only those both ends support, with the kernel's error, a read-back and an automatic way back.
+- Saved presets, scenes and the startup preset may still contain the old settings; they are skipped. An approved preset with one asks for approval again.
+- **Fixed in Health Center:** the generation of a port that is faster than its device could not be set back. After a boot such a port asks for more than
+  the device can do; that number was then refused by Undo and by the automatic way back.
+
+### Fixed: music effects that froze before a beat
+- **Lighting, sound effects:** in the last 0.3 seconds before every expected beat the keyboard was sent no frames, so the lights stood still for up to
+  0.3 seconds, in some music longer. The frames between two beats go out again. The pace of the keyboard is unchanged. Measured with a simulated keyboard.
+
+### Inside
+- The sources of the interface and the helpers are split by topic, as on experimental. Nothing changes in use.
+- The calibration option `--oat` (one setting at a time) is gone.
 
 ### Backported from experimental
 

@@ -4,9 +4,10 @@
 //! acpi_call is replaced by an EC that answers as their DSDT does (the same `\_SB.GZFD` in both), so nothing reaches real hardware. Without root
 //! or unprivileged user namespaces the tests say so and pass, unless CENTURION_REQUIRE_NAMESPACE is set (CI does).
 
+mod common;
+
 use centurion_helpers::{calctx, legion_wmi as wmi};
 use serde_json::{json, Value};
-use std::process::Command;
 use std::sync::Mutex;
 
 const PROFILE: &str = "/sys/class/platform-profile/platform-profile-0/profile";
@@ -71,35 +72,10 @@ done
 exec chroot $new "$@"
 "#;
 
-/// Its name, the LAB_* variables that change the laptop, and the test itself.
-type Part<'a> = (&'a str, &'a [(&'a str, &'a str)], fn());
-
 /// Runs the parts on the made-up laptop, each in a process of its own: what the firmware lists is read once per process.
-fn isolated(test: &str, parts: &[Part]) {
-    if let Ok(part) = std::env::var("CENTURION_KWCN_LAB") {
-        wmi::set_acpi_fake(Some(firmware));
-        return parts.iter().find(|p| p.0 == part).unwrap().2();
-    }
-    let root = unsafe { libc::geteuid() } == 0;
-    let enter = |command: &[&std::ffi::OsStr]| {
-        let mut c = Command::new("unshare");
-        c.args(["--mount", "--propagation", "private"]).args((!root).then_some("--map-root-user"))
-            .args(["sh", "-c", SETUP, "sh"]).args(command);
-        c
-    };
-    let probe = enter(&["true".as_ref()]).output();
-    if !probe.as_ref().is_ok_and(|o| o.status.success()) {
-        assert!(std::env::var_os("CENTURION_REQUIRE_NAMESPACE").is_none(), "no private mount namespace: {probe:?}");
-        eprintln!("{test}: skipped, no private mount namespace here: {probe:?}");
-        return;
-    }
-    let exe = std::env::current_exe().unwrap();
-    for (part, env, _) in parts {
-        let out = enter(&[exe.as_os_str(), "--exact".as_ref(), test.as_ref(), "--nocapture".as_ref()])
-            .envs(env.iter().copied()).env("CENTURION_KWCN_LAB", part).output().unwrap();
-        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert!(out.status.success() && text.contains("1 passed"), "{part}: {text}");
-    }
+fn isolated(test: &str, parts: &[common::Part]) {
+    wmi::set_acpi_fake(Some(firmware));
+    common::isolated(SETUP, test, parts);
 }
 
 // ── the firmware ────────────────────────────────────────────────────────────

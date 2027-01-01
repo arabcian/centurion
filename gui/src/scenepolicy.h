@@ -11,12 +11,19 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMap>
+#include <QRegularExpression>
 #include <QString>
 #include <QStringList>
 #include <algorithm>
 #include <utility>
 
 namespace scenepolicy {
+
+/// Width, height and refresh rate of a scene's display mode ("1920x1080@60"); empty when it is not written that way.
+inline QStringList displayMode(const QString &text) {
+    static const QRegularExpression format(QStringLiteral("^([0-9]{3,5})x([0-9]{3,5})@([0-9]{2,3}(?:[.][0-9]{1,4})?)$"));
+    return format.match(text).capturedTexts().mid(1);
+}
 
 /// A Studio policy of the active scene (adaptive thermal control, workload switching) made the apply.
 inline bool policyTrigger(const QString &trigger) {
