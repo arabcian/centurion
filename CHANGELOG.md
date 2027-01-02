@@ -32,6 +32,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **The Firmware page no longer jumps or flickers when its values are read again.** Every visit deleted all rows and drew new ones, showed "Not read yet"
   in between and greyed the page out, so it lost its scroll position and the keyboard focus. Now the new values go into the rows that are there. Apply
   pressed during a read waits for it. A message and the banner about the power profile no longer change the height of the rows either.
+- **Rescan on the Firmware page no longer makes it jump.** It still deleted all rows and showed "Not read yet" in the ones read through acpi_call. Now they
+  keep their last value until the new one is in; values not applied yet are dropped, as before. "Not read yet", "Unavailable" and the other notes take the
+  room of the slider, so a row has the same height with and without one. A note that does not fit is cut; its tooltip has all of it.
 - **The open Firmware page follows a scene or a changed power profile.** It read its values only when it was opened. Values not applied yet stay.
 - **Small jumps and flickers on other pages.** Every Health page was drawn about 40 pixels too low for a moment and then jumped up. The CPU temperature
   in System Overview changed to "unavailable" and back every two seconds. On the dGPU page the list moved down when the usage record arrived, at every

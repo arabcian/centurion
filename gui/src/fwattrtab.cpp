@@ -338,7 +338,7 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
     src->setProperty("role", "muted");
     src->setObjectName(QStringLiteral("fwSource"));
     rescan_ = new QPushButton(tr("Rescan"));
-    connect(rescan_, &QPushButton::clicked, this, &FwattrTab::rebuild);
+    connect(rescan_, &QPushButton::clicked, this, [this] { discardDrafts(); refreshOnEntry(); });
     auto *inspect = new QPushButton(tr("Parameter inspector…"));
     navigationtargets::mark(inspect, QStringLiteral("fw.inspector"), QStringLiteral("Parameter inspector"), QStringLiteral("firmware readback parametre inceleyici"));
     connect(inspect, &QPushButton::clicked, this, [this] {
@@ -448,10 +448,7 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
     waiting_ = new QLabel;
     discard_ = new QPushButton(tr("Discard"));
     discard_->setToolTip(tr("Put every row back to the value the firmware has now. Nothing is written."));
-    connect(discard_, &QPushButton::clicked, this, [this] {
-        entryWmiDrafts_.clear();
-        for (const Row &row : std::as_const(rows_)) if (!row.info.viaWmi() || row.wmiKnown) row.spin->setValue(row.info.current);
-    });
+    connect(discard_, &QPushButton::clicked, this, &FwattrTab::discardDrafts);
     lay->addWidget(new pageparts::ActionBar(pageparts::strip({waitingCount_, waiting_}), new pageparts::Keys(discard_, applyAll_, rescan_),
                                             pageparts::strip({src, compare_, inspect})));
 
@@ -934,11 +931,10 @@ void FwattrTab::rebuild() {
                     spin->setEnabled(false);
                     slider->setEnabled(false);
                     apply->setEnabled(false);
-                    baselineNote = new QLabel;
+                    baselineNote = new pageparts::Line;
                     baselineNote->setTextFormat(Qt::PlainText);
-                    baselineNote->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+                    baselineNote->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
                     baselineNote->setProperty("tone", "warn");
-                    baselineNote->setWordWrap(true);
                     baselineNote->hide();
                     if (!board) g->addWidget(baselineNote, r, 1);
                 }
@@ -958,8 +954,22 @@ void FwattrTab::rebuild() {
                     delta->setProperty("domain", right ? "gpu" : "cpu");
                     auto *scale = slider ? new limitui::RailScale(static_cast<limitui::LimitRail *>(slider)) : nullptr;
                     rows_.last().scale = scale;
+                    QWidget *rail = stacked({slider ? static_cast<QWidget *>(slider) : noRange, scale});
+                    if (baselineNote) {  // over the hidden rail, which keeps its room: the row has one height whatever the note says
+                        for (QWidget *w : {static_cast<QWidget *>(slider), static_cast<QWidget *>(scale)}) {
+                            QSizePolicy keep = w->sizePolicy();
+                            keep.setRetainSizeWhenHidden(true);
+                            w->setSizePolicy(keep);
+                        }
+                        auto *host = new QWidget;
+                        auto *cell = new QGridLayout(host);
+                        cell->setContentsMargins(0, 0, 0, 0);
+                        cell->addWidget(rail, 0, 0);
+                        cell->addWidget(baselineNote, 0, 0);
+                        rail = host;
+                    }
                     rows_.last().line = board->add(new limitui::LimitRow({new limitui::LimitIcon(QString::fromLatin1(look.picture), right),
-                        limitName(label, look.detail, right, a.viaWmi(), right), stacked({slider ? static_cast<QWidget *>(slider) : noRange, scale, baselineNote}),
+                        limitName(label, look.detail, right, a.viaWmi(), right), rail,
                         spin, right ? stacked({apply, def}, true) : stacked({def, apply}, true), delta}, right), right);
                     connect(spin, &QSpinBox::valueChanged, this, &FwattrTab::refreshDrafts);
                 }
@@ -1096,14 +1106,18 @@ bool FwattrTab::refreshInPlace() {
     return true;
 }
 
+void FwattrTab::discardDrafts() {
+    entryWmiDrafts_.clear();
+    for (const Row &row : std::as_const(rows_)) if (!row.info.viaWmi() || row.wmiKnown) row.spin->setValue(row.info.current);
+}
+
 void FwattrTab::refreshOnEntry() {
     if (!isVisible()) return;
     if (busy_ || wmiReading_ || ocBusy_ || confirming_) { entryRefreshPending_ = true; return; }
     entryRefreshPending_ = false;
     refreshLockState();
     if (refreshInPlace()) return;
-    // Explicit Rescan still rebuilds from scratch. On navigation preserve drafts by
-    // hardware identity and refresh their baselines independently.
+    // Preserve drafts by hardware identity and refresh their baselines independently.
     QMap<QString, int> drafts = entryWmiDrafts_;
     for (const Row &r : std::as_const(rows_))
         if (!r.info.readOnly && (!r.info.viaWmi() || r.wmiKnown) && touched(r))
@@ -1158,7 +1172,7 @@ void FwattrTab::refreshDefault(const Row &r, bool writable) {
 /// A WMI row whose value is not known shows `note` in place of its rail and "—" in place of a number.
 void FwattrTab::showUnknown(const Row &r, const QString &note, const QString &tip) {
     r.baselineNote->setText(note);
-    r.baselineNote->setToolTip(tip);
+    r.baselineNote->setToolTip(tip.isEmpty() || tip == note ? note : note + QLatin1Char('\n') + tip);  // the line may be cut
     r.baselineNote->setVisible(!note.isEmpty());
     r.slider->setVisible(note.isEmpty());
     if (r.scale) r.scale->setVisible(note.isEmpty());
