@@ -662,7 +662,7 @@ fn nvidia_power_limits() -> Option<(i64, i64, Option<f64>)> {
 
 pub fn check_power_attribute(attr: &str, value: i64) -> Result<(),String> {
     let Some(f) = power_feat(attr, crate::machine::kwcn_firmware()) else { return Ok(()) };
-    if !(f.lo..=f.hi).contains(&value) { return Err(format!("{attr}: outside hardware safety range")); }
+    if !(lowest(f)..=f.hi).contains(&value) { return Err(format!("{attr}: outside hardware safety range")); }
     refuse_unlisted(f, value, allowed_values(f).as_deref())?;
     if f.key == "ctgp" {
         if !crate::dgpu_usable() { return Err("NVIDIA dGPU is unavailable".into()); }
@@ -745,7 +745,7 @@ fn read_value(f: &Feat) -> Result<i64, String> {
     }
 }
 
-/// 0 is never written: the firmware takes it as "feature off", the kernel then
+/// 0 is not written, except Dynamic Boost where the firmware lists its values (allowed_values): the firmware takes it as "feature off", the kernel then
 /// stops exposing the attribute, and only a power-profile reset from Windows
 /// brought it back.
 const ZERO_REFUSED: &str = "0 is refused: the firmware treats it as \"feature off\" and the attribute disappears from sysfs";
@@ -904,20 +904,25 @@ fn discrete_values() -> Option<&'static [(u32, i64)]> {
     }).as_deref()
 }
 
-/// The only values a limit may take, from the firmware: cTGP, Dynamic Boost and PL1 tau. None where the firmware has no
+/// The values a limit may take, from the firmware: cTGP, Dynamic Boost and PL1 tau. None where the firmware has no
 /// list: the fixed limits apply to the GPU then, and PL1 tau is not written. Not boost_down on the 16IRX8: that BIOS sets
 /// EC0.G1PL back to 0 right after writing it. Elsewhere a GPU limit is only asked for while the dGPU is usable, as
 /// every other GPU call of a firmware whose tables were not read, and PL1 tau only without a kernel range.
-/// On the 16AFR10H (machine::verified_firmware) the GPU's list holds only Lenovo's own steps: the method takes every watt
-/// (a laptop reads back cTGP 99 and Dynamic Boost 1), so only the highest listed value counts there.
+/// A GPU limit takes every watt up to the highest listed value, on every model: the list holds only Lenovo's own steps
+/// (a 16AFR10H that lists 80, 90 and 15, 20, 25 W reads back cTGP 99 and Dynamic Boost 1). A firmware that does not keep
+/// a value fails the read-back. Dynamic Boost may be 0, at the owner's wish: this list does not need the kernel's
+/// attribute, so the way back stays open. PL1 tau takes listed values only: the EC encodes them.
 fn allowed_values(f: &Feat) -> Option<Vec<i64>> {
     if !f.via_acpi { return None; }
     let asked = if crate::machine::kwcn_firmware() { f.key != "boost_down" }
         else { crate::machine::unread_firmware().is_none() && if is_gpu(f) { crate::dgpu_usable() } else { !kernel_ranged(f.attr) } };
     let list = allowed_in(asked.then(discrete_values)??, f.id)?;
-    if is_gpu(f) && crate::machine::verified_firmware() { return Some((f.lo..=f.hi.min(*list.last()?)).collect()); }
+    if is_gpu(f) { return Some((if f.key == "ctgp" { f.lo } else { 0 }..=f.hi.min(*list.last()?)).collect()); }
     Some(list)
 }
+
+/// The lowest value that may be written, and that a write may go back to.
+fn lowest(f: &Feat) -> i64 { if allowed_values(f).is_some_and(|list| list.first() == Some(&0)) { 0 } else { f.lo } }
 
 /// LENOVO_CAPABILITY_DATA_01: the range of every limit per thermal mode, six u32 per instance: id (mode in the second
 /// byte, 0xFF = Custom), flags (1 supported, 2 readable, 4 writable), default, step, min, max.
@@ -1009,7 +1014,7 @@ fn power_wmae_access(f: &Feat) -> bool {
         // is no baseline to roll back to. Where the tables were not read, the firmware's own "not writable" counts.
         if allowed_values(f).is_some() {
             return (crate::machine::kwcn_firmware() || is_gpu(f) && crate::machine::verified_firmware() || !firmware_denies(f)) && (!is_gpu(f) || crate::dgpu_usable()) && wmi().has_other && wmi().other == "\\_SB.GZFD.WMAE"
-                && wmae_get(f.id).is_ok_and(|v| (f.lo..=f.hi).contains(&v));
+                && wmae_get(f.id).is_ok_and(|v| (lowest(f)..=f.hi).contains(&v));
         }
         return is_gpu(f) && crate::dgpu_usable() && kernel_gpu_power_confirmed(f);
     }
@@ -1058,7 +1063,7 @@ pub fn status(want_envelope: bool) -> Value {
         // A default, stale sysfs value or NVIDIA's aggregate power limit
         // cannot establish the rollback value of an individual WMAE limit.
         let wmae_channel = via_acpi || (f.id != 0 && sys.is_none());
-        let baseline_issue = power_baseline_issue(o["value"].as_i64());
+        let baseline_issue = power_baseline_issue(o["value"].as_i64()).filter(|_| o["value"] != 0 || lowest(f) != 0);
         if wmae_channel && acpi_available() && (!via_acpi || gpu_ok) {
             if let Some(issue) = baseline_issue {
                 o["baseline_issue"] = json!(issue);
@@ -1094,7 +1099,7 @@ pub fn status(want_envelope: bool) -> Value {
             let hi = if f.key == "ctgp" { gpu_cap.unwrap_or(CTGP_FALLBACK_MAX) } else { f.hi };
             o["min"] = json!(f.lo); o["max"] = json!(hi); o["step"] = json!(1); o["ranged"] = json!(false);
             if let Some(mut list) = allowed_values(f) {
-                list.retain(|v| (f.lo..=hi).contains(v));
+                list.retain(|v| (lowest(f)..=hi).contains(v));
                 if let (Some(lo), Some(hi)) = (list.first(), list.last()) { o["min"] = json!(lo); o["max"] = json!(hi); }
                 o["allowed"] = json!(list);
             }
@@ -1150,7 +1155,7 @@ fn read_limit(f: &Feat, wmae: bool) -> Option<i64> {
 fn check_limit<'a>(key: &'a str, jv: &Value) -> Result<Limit<'a>, String> {
     let f = feat(key).ok_or_else(|| format!("unknown knob '{key}'"))?;
     let v = jv.as_i64().ok_or_else(|| format!("{key}: not an integer"))?;
-    if v < 1 { return Err(format!("{}: {ZERO_REFUSED}", f.label)); }
+    if v < 1 && v != lowest(f) { return Err(format!("{}: {ZERO_REFUSED}", f.label)); }
     if is_gpu(f) && !crate::dgpu_usable() { return Err(format!("{}: {GPU_OFF}", f.label)); }
     if needs_full_adapter(f) && charger_weak() != Some(false) { return Err(format!("{}: {WEAK_ADAPTER}", f.label)); }
     // One sysfs read decides the channel (as use_wmae does) and gives the range: every
@@ -1188,7 +1193,7 @@ fn check_limit<'a>(key: &'a str, jv: &Value) -> Result<Limit<'a>, String> {
         let cap = if f.key == "ctgp" {
             write_ctgp_cap().ok_or("cannot verify live GPU power limit and no matching verified cache")?.min(f.hi)
         } else { f.hi };
-        if v < f.lo || v > cap { return Err(format!("{} must be {}..{cap} {}", f.label, f.lo, f.unit)); }
+        if v < lowest(f) || v > cap { return Err(format!("{} must be {}..{cap} {}", f.label, lowest(f), f.unit)); }
     } else {
         // Same check sysfs_write() does at write time, done here too so
         // a bad sysfs value rejects the whole request before any WMAE
@@ -1243,7 +1248,7 @@ fn roll_back(attempted: Vec<(&'static Feat, bool, Option<i64>)>) -> (Vec<Value>,
     for (f,wmae,original) in attempted.into_iter().rev() {
         // Every row here was written under our lease: whatever stands there instead of the original (the firmware may
         // have capped the request) or cannot be read is ours to take back.
-        if let Some(old)=original.filter(|&old|old>0 && read_limit(f, wmae)!=Some(old)) {
+        if let Some(old)=original.filter(|&old|old>=lowest(f).min(1) && read_limit(f, wmae)!=Some(old)) {
             let _=if wmae {wmae_set(f.id,old)} else {sysfs_write(f.attr,old)};
         }
         let verified=original.is_some() && read_limit(f, wmae)==original;
@@ -1277,7 +1282,8 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
     // Keys arrive alphabetically (fppt, spl, sppt): write the CPU limits in firmware-safe order.
     let keys: Vec<(&str, Option<i64>, i64)> = plan.iter()
         .map(|l| (l.f.attr, if l.wmae { wmae_get(l.f.id).ok() } else { l.cur }, l.v)).collect();
-    if let Some(refusal) = power_baseline_refusal(&keys) { return refusal; }
+    let baseline: Vec<_> = keys.iter().zip(&plan).filter(|(k, l)| k.1 != Some(0) || lowest(l.f) != 0).map(|(k, _)| *k).collect();
+    if let Some(refusal) = power_baseline_refusal(&baseline) { return refusal; }
     if let Some(expected) = expected_map {
         for (key, value) in expected {
             let original = feat(key).and_then(|f| keys.iter().find(|(attr, _, _)| *attr == f.attr)).and_then(|(_, old, _)| *old);

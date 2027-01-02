@@ -232,7 +232,7 @@ fn route_wmae_with(
     let mut paths = Vec::new();
     for (item, key) in items.into_iter().zip(routes) {
         let key = key?;
-        let Some(v) = parse_value(item.get("value")).filter(|&v| v > 0) else {
+        let Some(v) = parse_value(item.get("value")).filter(|&v| v >= 0) else {
             return Some(json!({"ok":false,"error":format!("{key}: invalid firmware value")}));
         };
         if values.insert(key.into(), json!(v)).is_some() {

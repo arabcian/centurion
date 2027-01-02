@@ -21,7 +21,7 @@ sürüm aynı kuralları kullanır (`machine::kwcn_firmware`). Başka bir KWCN s
 | PL1 tau | Açık, BIOS'un listelediği 13 adım (20-160 s), yalnız Custom | DSDT | `legion_wmi.rs`: `allowed_values` |
 | CPU sıcaklık sınırı (`cpu_temp`) | Açık, yalnız Custom. Aralık BIOS'un listesinden (v54: 85-100 °C). `cpu.tcc_offset` ve Intel Undervolt ile aynı yazmaç | DSDT, WQA5 | `legion_wmi.rs`: `KWCN_LIMITS`, `firmware_range` |
 | CPU ve GPU birlikte yüklüyken CPU sınırı (`ppt_cpu_cl`) | Açık, yalnız Custom. Aralık BIOS'un listesinden (v54: 15-110 W) | DSDT, WQA5 | aynı |
-| cTGP, Dynamic Boost tavanı | Açık, yalnız BIOS'un takılı GPU için listelediği değerler, yalnız Custom | DSDT | `legion_wmi.rs`: `allowed_values`, `power_wmae_access` |
+| cTGP, Dynamic Boost tavanı | Açık, 1 W adımlarla (cTGP 5 W'tan, Boost 0 W'tan) BIOS'un takılı GPU için listelediği en yüksek değere kadar, yalnız Custom | DSDT | `legion_wmi.rs`: `allowed_values`, `power_wmae_access` |
 | Dynamic Boost tabanı | Kapalı: BIOS tabanı yazdıktan sonra 0 yapıyor | DSDT | aynı |
 | GPU sıcaklık sınırı (`gpu_temp`) | Açık, yalnız Custom ve GPU açıkken. Aralık BIOS'un listesinden (v54: 75-87 °C) | DSDT, WQA5 | `legion_wmi.rs`: `KWCN_LIMITS` |
 | Toplam güç payı (`gpu_nv_ac_offset`) | Açık, yalnız Custom, GPU açık ve tam güçlü adaptör takılıyken. Aralık BIOS'un listesinden (v54: 10-110 W) | DSDT, WQA5 | `legion_wmi.rs`: `KWCN_LIMITS`, `needs_full_adapter` |
