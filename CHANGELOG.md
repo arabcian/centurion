@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Fixed
+- **A device that fell asleep during a game no longer keeps game mode open.** With `pci.latency_timer` in the game's preset, a PCI device that was suspended
+  when the game ended could not get its old value back, and every later preset, scene and setting was refused until it woke up. The game now ends; the old
+  value stays on record and goes back with a later restore. A device that ignores the setting (most PCIe devices do) leaves no record at all.
+- **Changing the preset or scene takes back every setting the new one does not have.** One applied on its own on top of a preset, for the same files (NVMe
+  interrupts after all interrupts, for example), stayed in force while the change was reported as complete.
+- **A setting that does not hold no longer costs another one its original value.** When a narrower setting (energy preference of the E-cores) went back and the
+  general one stayed, a later restore reported success but left those cores changed.
+
 ## [2027.1.1] - 2027-01-02
 
 Published as a beta.

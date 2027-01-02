@@ -773,6 +773,63 @@ fn a_shared_file_keeps_the_value_of_the_setting_that_stays() {
     });
 }
 
+/// irq.affinity holds the file's record, irq.nvme wrote it after that: neither is in the next preset.
+#[test]
+fn a_replaced_preset_takes_every_writer_of_a_file_along() {
+    isolated("a_replaced_preset_takes_every_writer_of_a_file_along", || {
+        assert!(Command::new("sh").args(["-c", IRQ_LAB]).status().unwrap().success());
+        let irqs = || [40, 50, 60].map(|n| value(&format!("/proc/irq/{n}/smp_affinity_list")));
+        let apply = |request: Value| { let reply = helper(request); assert_eq!((&reply["ok"], &reply["partial"]), (&json!(true), &json!(false)), "{reply}"); reply };
+        let both = || {
+            apply(json!({"op": "apply", "preset": "A", "replace": true, "values": {"irq.affinity": "ccd1"}}));
+            apply(json!({"op": "apply", "values": {"irq.nvme": "ccd0"}}));
+            assert_eq!(irqs(), ["0-1", "0-1", "2-3"]);
+        };
+        both();
+        let reply = apply(json!({"op": "apply", "preset": "B", "replace": true, "values": {"vm.swappiness": 20}}));
+        assert_eq!(irqs(), ["0-3"; 3], "{reply}");
+        // The next preset keeps the first writer: its value comes back, not the original.
+        both();
+        let reply = apply(json!({"op": "apply", "preset": "C", "replace": true, "values": {"irq.affinity": "ccd1"}}));
+        assert_eq!(irqs(), ["2-3"; 3], "{reply}");
+        assert_eq!(helper(json!({"op": "restore"}))["ok"], true);
+        assert_eq!(irqs(), ["0-3"; 3]);
+    });
+}
+
+const LATENCY_LAB: &str = r#"set -e
+dev=/sys/devices/pci0000:00/0000:04:00.0
+mkdir -p $dev/power /sys/bus/pci/devices
+echo 0x10ec > $dev/vendor; echo 0x020000 > $dev/class; echo active > $dev/power/runtime_status
+head -c 64 /dev/zero > $dev/config
+ln -s $dev /sys/bus/pci/devices/0000:04:00.0
+"#;
+
+/// A device that fell asleep during the game is not woken for its latency timer, and nothing waits for it.
+#[test]
+fn a_sleeping_device_does_not_keep_the_game_open() {
+    isolated("a_sleeping_device_does_not_keep_the_game_open", || {
+        assert!(Command::new("sh").args(["-c", LATENCY_LAB]).status().unwrap().success());
+        let timer = || std::fs::read("/sys/devices/pci0000:00/0000:04:00.0/config").unwrap()[0x0d];
+        let power = |s: &str| std::fs::write("/sys/devices/pci0000:00/0000:04:00.0/power/runtime_status", s).unwrap();
+        for (name, values) in [("Game", json!({"pci.latency_timer": "tuned", "vm.swappiness": 10})), ("Desk", json!({"vm.swappiness": 30}))] {
+            assert_eq!(helper(json!({"op": "preset_save", "name": name, "values": values}))["ok"], true);
+        }
+        let reply = helper(json!({"op": "apply_preset", "mode": "game", "preset": "Game"}));
+        assert_eq!((&reply["ok"], timer(), value(SWAPPINESS).as_str()), (&json!(true), 0x20, "10"), "{reply}");
+        power("suspended");
+        let reply = helper(json!({"op": "release"}));
+        assert_eq!((&reply["ok"], &reply["state"]["refcount"], value(SWAPPINESS).as_str()), (&json!(true), &json!(0), "60"), "{reply}");
+        assert_eq!((&reply["results"][0]["asleep"], timer()), (&json!(1), 0x20), "{reply}");
+        let reply = helper(json!({"op": "apply_scene_preset", "preset": "Desk"}));
+        assert_eq!((&reply["ok"], value(SWAPPINESS).as_str()), (&json!(true), "30"), "{reply}");
+        // Awake again: the original was kept all along.
+        power("active");
+        assert_eq!(helper(json!({"op": "restore"}))["ok"], true);
+        assert_eq!((timer(), value(SWAPPINESS).as_str()), (0, "60"));
+    });
+}
+
 const INTEL_LAB: &str = r#"set -e
 printf 'processor\t: 0\nvendor_id\t: GenuineIntel\ncpu family\t: 6\nmodel\t\t: 183\nmodel name\t: 13th Gen Intel(R) Core(TM) i7-13700HX\n\n' > /run/lab/cpuinfo
 mount --bind /run/lab/cpuinfo /proc/cpuinfo
@@ -868,4 +925,36 @@ fn a_game_gives_the_clocks_of_an_intel_processor_back() {
         assert_eq!((turbo_off().as_str(), ecore().as_str()), ("0", "3700000"));
     }
     common::isolated(SETUP, "a_game_gives_the_clocks_of_an_intel_processor_back", &[("new", &[], || game(true)), ("old", &[], || game(false))]);
+}
+
+/// cpu.epp writes every policy, cpu.epp_ecore two of them again. Whichever does not hold, the other one stays as it was
+/// applied, and a restore still knows what the files held at first.
+#[test]
+fn a_setting_that_goes_back_leaves_the_others_their_originals() {
+    fn run(refused: &'static [&'static str], expected: [&str; 4]) {
+        assert!(Command::new("sh").args(["-c", INTEL_LAB]).status().unwrap().success());
+        let file = |n: usize| format!("/sys/devices/system/cpu/cpufreq/policy{n}/energy_performance_preference");
+        for n in 0..4 {
+            std::fs::write(file(n), "balance_performance\n").unwrap();
+            std::fs::write(format!("/sys/devices/system/cpu/cpufreq/policy{n}/energy_performance_available_preferences"), "default performance balance_performance balance_power power\n").unwrap();
+        }
+        // A firmware that does not keep these values.
+        std::thread::spawn(move || loop {
+            for n in 0..4 {
+                if std::fs::read_to_string(file(n)).is_ok_and(|v| refused.contains(&v.trim())) { std::fs::write(file(n), "default\n").unwrap(); }
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        });
+        let epp = || [0, 1, 2, 3].map(|n| value(&file(n)));
+        let reply = helper(json!({"op": "apply", "values": {"cpu.epp": "balance_power", "cpu.epp_ecore": "power"}}));
+        assert_eq!(epp(), expected, "{reply}");
+        let reply = helper(json!({"op": "restore"}));
+        assert_eq!((&reply["ok"], epp()), (&json!(true), ["balance_performance"; 4].map(str::to_owned)), "{reply}");
+    }
+    const START: &str = "balance_performance";
+    common::isolated(SETUP, "a_setting_that_goes_back_leaves_the_others_their_originals", &[
+        ("narrow", &[], || run(&["power"], ["balance_power"; 4])),
+        ("global", &[], || run(&["balance_power"], [START, START, "power", "power"])),
+        ("both", &[], || run(&["power", "balance_power"], [START; 4])),
+    ]);
 }
