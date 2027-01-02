@@ -11,7 +11,7 @@ struct Row {
     QString label, value;
     bool local = false;   // names this machine or its network (addresses): shown, but left out of the copied text
     bool warn = false;    // worth a look, such as an almost full file system
-    QString copyLabel;    // used in the copied text instead of `label` (a mount path can name the user and the disk)
+    QString copyLabel = {};  // used in the copied text instead of `label` (a mount path can name the user and the disk)
     bool operator==(const Row &) const = default;
 };
 struct Section {

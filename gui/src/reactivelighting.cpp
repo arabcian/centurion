@@ -99,12 +99,12 @@ struct ReactiveLighting::ScreenCapture {
 ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     : QObject(parent), access_(access), sources_(new LightingSources(this)),
       resource_(new ResourceReactive(access, *sources_, this)), sound_(new SoundSource(this)), songs_(new SongWatch(this)),
-      output_(new SoundOutput(this)),
       rotateColors_(guiSettings().value(QLatin1String(RotateColorsKey), true).toBool()),
       // Screen effects show the picture's own colours, unless the user had chosen rotation for every effect.
       rotateScreen_(guiSettings().value(QLatin1String(RotateScreenKey),
                                         guiSettings().value(QLatin1String(RotateColorsKey), false)).toBool()),
-      saveOnBattery_(guiSettings().value(QLatin1String(SaveOnBatteryKey), false).toBool()) {
+      saveOnBattery_(guiSettings().value(QLatin1String(SaveOnBatteryKey), false).toBool()),
+      output_(new SoundOutput(this)) {
     rearOnly_ = guiSettings().value(QLatin1String(LiveAreaKey)).toString() == QStringLiteral("rear");
     lettersColor_ = savedColor(LettersKey, lettersColor_);
     wasdColor_ = savedColor(WasdKey, wasdColor_);
