@@ -11,14 +11,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ### Changed
 - **cTGP and Dynamic Boost take their limits from the BIOS on every model.** The firmware's own list of values for the fitted GPU was only read on the
-  Legion Pro 5 16IRX8. Now it is asked for everywhere, and only listed values are written. A BIOS without the list keeps the fixed limits. Models whose
-  ACPI tables nobody has read can set these limits too when their BIOS lists them and does not mark them as not writable. A scene with a value that is
-  not listed is refused; the message names the accepted ones. Not tried on a laptop yet.
-- **On the Legion Pro 7 16AFR10H, cTGP and Dynamic Boost take every watt again.** Its BIOS list holds only Lenovo's own steps (15, 20 and 25 W for Dynamic
-  Boost), while the firmware also takes the values in between and below. Scenes with such a value were refused, and the Firmware page started its sliders at
-  the lowest step. The list now only gives the maximum there; cTGP starts at 5 W as before, Dynamic Boost now at 0 W. At 0 W the
-  firmware takes Dynamic Boost as off and the kernel may stop listing it; Centurion keeps the row and can set it again through Lenovo WMI. 0 W has not been
-  tried on a laptop yet.
+  Legion Pro 5 16IRX8. Now it is asked for everywhere, and its highest value is the maximum. A BIOS without the list keeps the fixed limits. Models whose
+  ACPI tables nobody has read can set these limits too when their BIOS lists them and does not mark them as not writable.
+- **cTGP and Dynamic Boost go in steps of 1 W on every model,** cTGP from 5 W, Dynamic Boost from 0 W. The values in the BIOS list are only Lenovo's own steps
+  (such as 15, 20 and 25 W); a Legion Pro 7 16AFR10H was seen holding 99 W and 1 W. Every write is read back, and undone if the firmware did not keep it.
+  At 0 W the firmware takes Dynamic Boost as off and the kernel may stop listing it; Centurion keeps the row and can set it again through Lenovo WMI. 0 W
+  has not been tried on a laptop yet, and neither have the steps on other models. The Dynamic Boost floor of the Legion Pro 5 16IRX8 stays read-only.
 - **PL1 tau and the CPU and GPU temperature limits are open on every model** whose BIOS lists them as writable, where the kernel gives no range for them.
   Before, only the Legion Pro 5 16IRX8 had them. Range, steps and default are the BIOS's own; the values are written in Custom only and read back. On AMD
   the firmware may store PL1 tau without using it. Not tried on a laptop yet.

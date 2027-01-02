@@ -126,7 +126,7 @@ static QString gpuHelperPath() { return privileged::helperPath(QStringLiteral("l
 // Dynamic Boost ceiling/floor 0..25 W (as Legion Space shows them), cTGP 5..150 or this GPU model's own ceiling.
 // Lower bound 1, never 0: writing 0 makes the firmware treat the feature as off
 // and the kernel drops the attribute from sysfs (only a Windows power-profile
-// reset brought it back). The helpers refuse 0 as well, except Dynamic Boost on the 16AFR10H: they list it there (wmiAllowed).
+// reset brought it back). The helpers refuse 0 as well, except Dynamic Boost where the BIOS lists its values (wmiAllowed has 0 then).
 struct WmiKnob { const char *attr, *key; int lo, hi; };
 static const WmiKnob WMI_KNOBS[] = {
     {"gpu_nv_ctgp", "ctgp", 5, 150},

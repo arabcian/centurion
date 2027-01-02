@@ -43,14 +43,14 @@ Kodda bakılan yer: `crates/centurion-helpers/src/legion_wmi.rs` ve `gui/src/fwa
 
 | Ayar | Çekirdeğin verdiği aralık | Programın kullandığı aralık | Donanımdan mı? |
 |---|---|---|---|
-| `gpu_nv_ctgp` (cTGP) | yok (min = max = 0) | BIOS'un `LENOVO_DISCRETE_DATA` listesi, `nvidia-smi` Max Power Limit − Dynamic Boost tavanını aşmadan. Liste yoksa 5 W … Max Power Limit − 25 W, en çok 150 W | Evet. Liste yoksa üst sınır NVIDIA sürücüsünden; GPU uyurken önbellekten |
-| `gpu_nv_ppab` (Dynamic Boost tavanı) | yok | BIOS'un listesi; liste yoksa 1–25 W | Evet. Liste yoksa sabit |
-| `gpu_nv_cpu_boost` (Dynamic Boost tabanı) | yok | BIOS'un listesi (16IRX8 hariç, orada yazılmaz); liste yoksa 1–25 W | Evet. Liste yoksa sabit |
+| `gpu_nv_ctgp` (cTGP) | yok (min = max = 0) | 5 W … BIOS'un `LENOVO_DISCRETE_DATA` listesindeki en yüksek değer, `nvidia-smi` Max Power Limit − Dynamic Boost tavanını aşmadan. Liste yoksa 5 W … Max Power Limit − 25 W, en çok 150 W | Evet. Liste yoksa üst sınır NVIDIA sürücüsünden; GPU uyurken önbellekten |
+| `gpu_nv_ppab` (Dynamic Boost tavanı) | yok | 0 W … BIOS'un listesindeki en yüksek değer; liste yoksa 1–25 W | Evet. Liste yoksa sabit |
+| `gpu_nv_cpu_boost` (Dynamic Boost tabanı) | yok | 0 W … BIOS'un listesindeki en yüksek değer (16IRX8 hariç, orada yazılmaz); liste yoksa 1–25 W | Evet. Liste yoksa sabit |
 | `ppt_pl1_tau`, `cpu_temp`, `gpu_temp` | modele göre | çekirdek aralık vermiyorsa ve BIOS listeliyorsa `acpi_call` ile yazılır | Evet: BIOS'un kendi listeleri (`LENOVO_DISCRETE_DATA`, `LENOVO_CAPABILITY_DATA_01`) |
 | `ppt_cpu_cl`, `gpu_nv_ac_offset` | modele göre | yalnız Legion Pro 5 16IRX8'de `acpi_call` ile yazılır | Evet: BIOS'un kendi listeleri (`LENOVO_DISCRETE_DATA`, `LENOVO_CAPABILITY_DATA_01`) |
 
-Liste varsa yalnız listedeki değerler yazılır. Legion Pro 7 16AFR10H (SMCN19WW, SMCN20WW) ayrıdır: orada liste yalnız üst sınırı verir, cTGP 5 W'tan, Dynamic
-Boost 0 W'tan başlayarak 1 W adımlarla yazılır. 2027.1.0'a kadar liste yalnız 16IRX8'de okunuyordu, öteki modellerde Dynamic Boost sabit 1–25 W'tı ve cTGP'nin
+Liste varsa yalnız üst sınırı verir, çünkü içindeki değerler Lenovo'nun kendi adımlarıdır: cTGP 5 W'tan, Dynamic Boost 0 W'tan başlayarak 1 W adımlarla
+yazılır ve her yazma geri okunur. 2027.1.0'a kadar liste yalnız 16IRX8'de okunuyordu, öteki modellerde Dynamic Boost sabit 1–25 W'tı ve cTGP'nin
 üst sınırı hep 25 W çıkarılarak bulunuyordu. Hangi modellerin BIOS'unda listenin dolu olduğu henüz bilinmiyor.
 Çekirdeğin düzgün aralık verdiği ayarlar (`ppt_pl1_spl` gibi) bundan etkilenmez, onların sınırı donanımdan gelir.
 

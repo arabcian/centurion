@@ -745,7 +745,7 @@ fn read_value(f: &Feat) -> Result<i64, String> {
     }
 }
 
-/// 0 is not written, except Dynamic Boost on the 16AFR10H (allowed_values): the firmware takes it as "feature off", the kernel then
+/// 0 is not written, except Dynamic Boost where the firmware lists its values (allowed_values): the firmware takes it as "feature off", the kernel then
 /// stops exposing the attribute, and only a power-profile reset from Windows
 /// brought it back.
 const ZERO_REFUSED: &str = "0 is refused: the firmware treats it as \"feature off\" and the attribute disappears from sysfs";
@@ -904,19 +904,20 @@ fn discrete_values() -> Option<&'static [(u32, i64)]> {
     }).as_deref()
 }
 
-/// The only values a limit may take, from the firmware: cTGP, Dynamic Boost and PL1 tau. None where the firmware has no
+/// The values a limit may take, from the firmware: cTGP, Dynamic Boost and PL1 tau. None where the firmware has no
 /// list: the fixed limits apply to the GPU then, and PL1 tau is not written. Not boost_down on the 16IRX8: that BIOS sets
 /// EC0.G1PL back to 0 right after writing it. Elsewhere a GPU limit is only asked for while the dGPU is usable, as
 /// every other GPU call of a firmware whose tables were not read, and PL1 tau only without a kernel range.
-/// On the 16AFR10H (machine::verified_firmware) the GPU's list holds only Lenovo's own steps: the method takes every watt
-/// (a laptop reads back cTGP 99 and Dynamic Boost 1), so only the highest listed value counts there.
-/// Dynamic Boost may be 0 there, at the owner's wish: this list does not need the kernel's attribute, so the way back stays open.
+/// A GPU limit takes every watt up to the highest listed value, on every model: the list holds only Lenovo's own steps
+/// (a 16AFR10H that lists 80, 90 and 15, 20, 25 W reads back cTGP 99 and Dynamic Boost 1). A firmware that does not keep
+/// a value fails the read-back. Dynamic Boost may be 0, at the owner's wish: this list does not need the kernel's
+/// attribute, so the way back stays open. PL1 tau takes listed values only: the EC encodes them.
 fn allowed_values(f: &Feat) -> Option<Vec<i64>> {
     if !f.via_acpi { return None; }
     let asked = if crate::machine::kwcn_firmware() { f.key != "boost_down" }
         else { crate::machine::unread_firmware().is_none() && if is_gpu(f) { crate::dgpu_usable() } else { !kernel_ranged(f.attr) } };
     let list = allowed_in(asked.then(discrete_values)??, f.id)?;
-    if is_gpu(f) && crate::machine::verified_firmware() { return Some((if f.key == "ctgp" { f.lo } else { 0 }..=f.hi.min(*list.last()?)).collect()); }
+    if is_gpu(f) { return Some((if f.key == "ctgp" { f.lo } else { 0 }..=f.hi.min(*list.last()?)).collect()); }
     Some(list)
 }
 
