@@ -109,6 +109,5 @@ private:
     QSet<QString> highlight_;
     QString highlightWhy_;
     bool selectHighlight_ = false;   // a highlight arrived before the list did: select its first boot once the list is built
-    QFrame *highlightBar_ = nullptr;
-    QLabel *highlightText_ = nullptr;
+    QString highlightText_;  // what the strip says while boots are highlighted
 };

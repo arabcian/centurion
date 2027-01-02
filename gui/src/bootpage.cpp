@@ -129,21 +129,6 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent) {
     root->addLayout(top);
     root->addWidget(panel);
 
-    // Set when a finding about boots was clicked: which rows below are the ones it is about.
-    highlightBar_ = new QFrame;
-    highlightBar_->setVisible(false);
-    theme::setLiveSheet(highlightBar_, [] { return QStringLiteral("QFrame{background:%1;border:1px solid %2;border-radius:6px}QLabel{border:none}").arg(theme::BG2, theme::WARN); });
-    auto *highlightRow = new QHBoxLayout(highlightBar_);
-    highlightRow->setContentsMargins(8, 4, 8, 4);
-    highlightText_ = new QLabel;
-    highlightText_->setWordWrap(true);
-    highlightRow->addWidget(highlightText_, 1);
-    auto *bClearHighlight = new QPushButton(tr("Clear highlight"));
-    glyphs::button(bClearHighlight, "off");
-    connect(bClearHighlight, &QPushButton::clicked, this, [this] { highlight_.clear(); applyHighlight(false); });
-    highlightRow->addWidget(bClearHighlight);
-    root->addWidget(highlightBar_);
-
     auto *tools = new QHBoxLayout;
     filter_ = new homeparts::SegmentCombo;
     filter_->addItem(tr("All boots"), QStringLiteral("all"));
@@ -217,14 +202,6 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent) {
     patterns_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     root->addWidget(patterns_);
 
-    auto *hint = new QLabel(tr("A boot is \"unclean\" when the next boot found it never closed: a crash, hang or forced power-off. "
-                               "Kernel events are recorded when a boot ends cleanly, so an unclean boot has none; its last saved "
-                               "kernel-log lines and the pstore records of the crash are shown instead. A repeatedly unclean boot "
-                               "with the same curve in effect points at that curve."));
-    hint->setWordWrap(true);
-    hint->setProperty("tone", "muted");
-    root->addWidget(hint);
-    delete hint;  // said by the calendar's legend
     auto *keys = new pageparts::Keys(bKlog_, pageparts::primary(bRefresh), compare);
     buildStudio(root, panel, settings, keys, exportButton);
     delete tools;
@@ -421,7 +398,7 @@ void BootPage::showStrip() {
         return;
     }
     if (!highlight_.isEmpty()) {
-        say(Mark::Watch, highlightText_->text(), {}, tr("Clear highlight"), [this] { highlight_.clear(); applyHighlight(false); });
+        say(Mark::Watch, highlightText_, {}, tr("Clear highlight"), [this] { highlight_.clear(); applyHighlight(false); });
         return;
     }
     if (const auto w = bootmodel::warning(bootmodel::suspects(boots_))) {
@@ -705,7 +682,7 @@ QStringList BootPage::kernelLogTail(const QString &bootId, int lines) {
 }
 
 void BootPage::applyFilter() {
-    const QString mode = filter_ ? filter_->currentData().toString() : QStringLiteral("all");
+    const QString mode = filter_->currentData().toString();
     for (int i = 0; i < list_->topLevelItemCount(); ++i) {
         QTreeWidgetItem *it = list_->topLevelItem(i);
         bool show = true;
@@ -731,7 +708,7 @@ void BootPage::applyFilter() {
 void BootPage::highlightBoots(const QStringList &bootIds, const QString &why) {
     highlight_ = QSet<QString>(bootIds.cbegin(), bootIds.cend());
     highlightWhy_ = why;
-    if (filter_ && filter_->currentData().toString() != QLatin1String("all")) {
+    if (filter_->currentData().toString() != QLatin1String("all")) {
         // A filter must not hide the boots that were asked for; the saved choice is not touched.
         const QSignalBlocker blocker(filter_);
         filter_->setCurrentIndex(filter_->findData(QStringLiteral("all")));
@@ -755,12 +732,11 @@ void BootPage::applyHighlight(bool select) {
         it->setData(0, bootwidgets::Rows::ROLE_MARKED, on);
         if (on) { ++shown; if (!first) first = it; }
     }
-    highlightBar_->setVisible(false);
     if (highlight_.isEmpty()) { showStrip(); return; }
     QString text = tr("%1 boot(s) highlighted: %2").arg(shown).arg(highlightWhy_);
     if (shown < highlight_.size() && list_->topLevelItemCount())
         text += QLatin1Char(' ') + tr("(%1 no longer in the recorded history)").arg(highlight_.size() - shown);
-    highlightText_->setText(text);
+    highlightText_ = text;
     showStrip();
     if (select && first) {
         list_->setCurrentItem(first);

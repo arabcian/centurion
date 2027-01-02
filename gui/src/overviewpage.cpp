@@ -428,7 +428,7 @@ bool OverviewPage::eventFilter(QObject *watched, QEvent *event) {
     if (scroll_ && ((watched == scroll_->viewport() &&
                      (event->type() == QEvent::Resize || event->type() == QEvent::Show)) ||
                     (watched == scroll_->widget() && event->type() == QEvent::LayoutRequest)))
-        event->type() == QEvent::Resize && isVisible() ? layoutCards() : scheduleCardLayout();
+        event->type() == QEvent::Resize && isVisible() ? placeStudio() : scheduleCardLayout();
     return QWidget::eventFilter(watched, event);
 }
 
@@ -437,28 +437,8 @@ void OverviewPage::scheduleCardLayout() {
     cardLayoutPending_ = true;
     QTimer::singleShot(0, this, [this] {
         cardLayoutPending_ = false;
-        if (isVisible()) layoutCards();
+        if (isVisible()) placeStudio();
     });
-}
-
-void OverviewPage::layoutCards() {
-    if (!scroll_) return;
-    if (board_) { placeStudio(); return; }
-    if (cards_.isEmpty()) {
-        // QGridLayout retains explicit minima even when every item has been removed.
-        for (int r = 0; r < grid_->rowCount(); ++r)
-            if (grid_->rowMinimumHeight(r) != 0) grid_->setRowMinimumHeight(r, 0);
-        return;
-    }
-    const int width = scroll_->viewport()->width();
-    const int columns = width >= 760 ? 2 : 1;
-    if (columns_ != columns) {
-        columns_ = columns;
-        for (QFrame *card : cards_) grid_->removeWidget(card);
-        for (int i = 0; i < cards_.size(); ++i)
-            grid_->addWidget(cards_.at(i), i / columns, i % columns, Qt::AlignTop);
-        for (int c = 0; c < std::max(4, grid_->columnCount()); ++c) grid_->setColumnStretch(c, c < columns ? 1 : 0);
-    }
 }
 
 QJsonArray OverviewPage::cards() const { return shown_; }
@@ -631,7 +611,6 @@ void OverviewPage::onReply(const QJsonObject &r) {
 }
 
 void OverviewPage::setEvents(QAbstractItemModel *events) {
-    if (!events_) return;
     events_->setModel(events);
     events_->setColumnHidden(2, true);  // the component: the sentence names it
     for (int column : {0, 1}) events_->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
@@ -708,25 +687,19 @@ void OverviewPage::updateCards() {
     switch (worst_) {
     case kAttention: text = tr("A problem needs attention"); break;
     case kWatch: text = tr("Some items need a closer look"); break;
-    case kOk: text = board_ ? tr("No open issues") : tr("No unreviewed issues in checked areas"); break;
+    case kOk: text = tr("No open issues"); break;
     default: text = tr("More information is needed"); break;
     }
     summary_->setText(text);
     summary_->setStyleSheet(QStringLiteral("color:%1").arg(QString::fromLatin1(levelColor(worst_))));
-    QString counts = tr("%1 normal  ·  %2 to review  ·  %3 needing attention  ·  %4 not checked")
-                         .arg(normal).arg(watch).arg(attention).arg(unknown);
-    if (reviewed > 0) counts += tr("  ·  %1 reviewed").arg(reviewed);
-    if (board_) {
-        // Around the emblem only what there is; a nought is no news.
-        QStringList parts;
-        if (attention) parts << tr("%1 needing attention").arg(attention);
-        if (watch) parts << tr("%1 to review").arg(watch);
-        if (normal) parts << tr("%1 normal").arg(normal);
-        if (unknown) parts << tr("%1 not checked").arg(unknown);
-        if (reviewed) parts << tr("%1 reviewed").arg(reviewed);
-        counts = parts.join(QStringLiteral(" · "));
-    }
-    counts_->setText(counts);
+    // Around the emblem only what there is; a nought is no news.
+    QStringList parts;
+    if (attention) parts << tr("%1 needing attention").arg(attention);
+    if (watch) parts << tr("%1 to review").arg(watch);
+    if (normal) parts << tr("%1 normal").arg(normal);
+    if (unknown) parts << tr("%1 not checked").arg(unknown);
+    if (reviewed) parts << tr("%1 reviewed").arg(reviewed);
+    counts_->setText(parts.join(QStringLiteral(" · ")));
     showRecommendation(cards);
     syncSeal();
     Q_EMIT worstChanged(worst_);
@@ -754,14 +727,8 @@ void OverviewPage::showRecommendation(const QJsonArray &cards) {
 }
 
 void OverviewPage::rebuildCards(const QJsonArray &cards) {
-    if (board_) for (QFrame *card : std::as_const(cards_)) { grid_->removeWidget(card); card->hide(); card->deleteLater(); }
-    while (QLayoutItem *item = grid_->takeAt(0)) {
-        item->widget()->hide();
-        item->widget()->deleteLater();
-        delete item;
-    }
+    for (QFrame *card : std::as_const(cards_)) { grid_->removeWidget(card); card->hide(); card->deleteLater(); }
     cards_.clear();
-    columns_ = 0;
     cardsStale_ = stale_;
     QList<QJsonObject> sorted;
     for (const QJsonValue &v : cards) {
@@ -774,118 +741,17 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         sorted.append(card);
     }
     empty_->setVisible(sorted.isEmpty() && !cards.isEmpty());
-    const auto priority = [](const QJsonObject &card) {
-        const int level = card.value(QStringLiteral("level")).toInt(kNoData);
-        if (card.value(QStringLiteral("acknowledged")).toBool()) return 0;
-        return level > kOk ? level + 1 : (level == kNoData ? 1 : 0);
+    // Every area keeps its place around the emblem; what needs a look is lit, not moved.
+    const auto place = [](const QJsonObject &c) {
+        const auto areas = overviewcards::all();
+        const auto *area = overviewcards::find(c.value(QStringLiteral("id")).toString());
+        return area ? area - areas.data() : std::ptrdiff_t(areas.size());
     };
-    if (board_) {
-        // Every area keeps its place around the emblem; what needs a look is lit, not moved.
-        const auto place = [](const QJsonObject &c) {
-            const auto areas = overviewcards::all();
-            const auto *area = overviewcards::find(c.value(QStringLiteral("id")).toString());
-            return area ? area - areas.data() : std::ptrdiff_t(areas.size());
-        };
-        std::stable_sort(sorted.begin(), sorted.end(), [place](const auto &a, const auto &b) { return place(a) < place(b); });
-        for (const QJsonObject &c : std::as_const(sorted)) cards_.append(studioCard(c));
-        for (QFrame *card : std::as_const(cards_)) { card->setParent(board_); card->show(); }
-        layoutCards();
-        scheduleCardLayout();
-        return;
-    }
-    std::stable_sort(sorted.begin(), sorted.end(), [priority](const auto &a, const auto &b) {
-        return priority(a) > priority(b);
-    });
-    for (const QJsonObject &c : std::as_const(sorted)) cards_.append(classicCard(c));
-    layoutCards();
+    std::stable_sort(sorted.begin(), sorted.end(), [place](const auto &a, const auto &b) { return place(a) < place(b); });
+    for (const QJsonObject &c : std::as_const(sorted)) cards_.append(studioCard(c));
+    for (QFrame *card : std::as_const(cards_)) { card->setParent(board_); card->show(); }
+    placeStudio();
     scheduleCardLayout();
-}
-
-QFrame *OverviewPage::classicCard(const QJsonObject &c) {
-    const QString id = c.value(QStringLiteral("id")).toString();
-    const int level = c.value(QStringLiteral("level")).toInt(kNoData);
-    auto *card = new QFrame;
-    card->setObjectName(QStringLiteral("healthCard"));
-    theme::setLiveSheet(card, [] {
-        return QStringLiteral("QFrame#healthCard{background:%1;border:1px solid %2;border-radius:9px}"
-                              "QFrame#healthCard QLabel{border:none;background:transparent}")
-            .arg(theme::BG2, theme::BORDER);
-    });
-    auto *col = new QVBoxLayout(card);
-    col->setContentsMargins(12, 8, 12, 8);
-    col->setSpacing(6);
-    auto *head = new QHBoxLayout;
-    auto *title = new QLabel(overviewcards::title(id));
-    QFont titleFont = title->font();
-    titleFont.setBold(true);
-    title->setFont(titleFont);
-    title->setWordWrap(true);
-    title->setTextFormat(Qt::PlainText);
-    head->addWidget(title, 1);
-    const bool acknowledged = c.value(QStringLiteral("acknowledged")).toBool();
-    auto *tag = new QLabel(stateWord(c));
-    theme::setLiveSheet(tag, [level] { return QStringLiteral("color:%1;font-weight:600").arg(levelColor(level)); });
-    tag->setWordWrap(true);
-    head->addWidget(tag);
-    col->addLayout(head);
-    if (stale_ && !checkedAt_.isEmpty()) {
-        // The last reading failed: the summary says so, and so does every card, open or closed.
-        auto *old = new QLabel(tr("Not updated · result from %1").arg(checkedAt_));
-        old->setObjectName(QStringLiteral("healthCardStale"));
-        old->setWordWrap(true);
-        theme::setLiveSheet(old, [] { return QStringLiteral("color:%1").arg(theme::WARN); });
-        col->addWidget(old);
-    }
-    auto *detail = new QWidget;
-    auto *detailLayout = new QVBoxLayout(detail);
-    detailLayout->setContentsMargins(0, 0, 0, 0);
-    col->addWidget(detail);
-    // Keep actionable findings open. The other rows still show their state in words.
-    if (acknowledged || level <= kOk) {
-        auto *toggle = new QToolButton;
-        toggle->setAutoRaise(true);
-        toggle->setCheckable(true);
-        toggle->setAccessibleName(tr("Details for %1").arg(overviewcards::title(id)));
-        toggle->setToolTip(toggle->accessibleName());
-        head->addWidget(toggle);
-        connect(toggle, &QToolButton::toggled, detail, [this, id, detail, toggle](bool open) {
-            if (open) expanded_.insert(id);
-            else expanded_.remove(id);
-            detail->setVisible(open);
-            toggle->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
-        });
-        toggle->setArrowType(Qt::RightArrow);
-        detail->hide();
-        toggle->setChecked(expanded_.contains(id));
-    }
-    auto *body = new QLabel(overviewcards::body(c));
-    body->setObjectName(QStringLiteral("healthCardBody"));
-    body->setWordWrap(true);
-    body->setTextFormat(Qt::PlainText);
-    body->setProperty("tone", "dim");
-    detailLayout->addWidget(body);
-    auto *buttons = new QHBoxLayout;
-    buttons->addStretch(1);
-    if (level > kOk && !acknowledged) {
-        auto *reviewed = reviewButton(c);
-        glyphs::button(reviewed, "ok");
-        if (!reviewed->isEnabled()) {
-            auto *reason = new QLabel(reviewed->accessibleDescription());
-            reason->setObjectName(QStringLiteral("healthReviewUnavailable"));
-            reason->setWordWrap(true);
-            reason->setProperty("tone", "muted");
-            detailLayout->addWidget(reason);
-        }
-        buttons->addWidget(reviewed);
-    }
-    if (canReopen(c)) buttons->addWidget(reopenButton(id));
-    auto *show = new QPushButton(tr("View details"));
-    glyphs::button(show, "list");
-    const QString target = overviewcards::target(id);
-    connect(show, &QPushButton::clicked, this, [this, target] { Q_EMIT openPage(target); });
-    buttons->addWidget(show);
-    detailLayout->addLayout(buttons);
-    return card;
 }
 
 // ── Experimental ──
@@ -1009,7 +875,6 @@ void OverviewPage::placeStudio() {
 }
 
 void OverviewPage::syncSeal() {
-    if (!seal_) return;
     using healthboard::Mark;
     const Mark mark = checkedAt_.isEmpty() ? (stale_ ? Mark::Watch : Mark::Unknown)
                     : worst_ == kAttention ? Mark::Problem : worst_ == kWatch ? Mark::Watch : worst_ == kOk ? Mark::Fine : Mark::Unknown;
