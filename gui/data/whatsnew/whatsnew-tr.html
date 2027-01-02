@@ -27,6 +27,7 @@ yukarıdaki kutuda belirtilir; <b>Gözden geçir ve onayla…</b> listeyi açar.
 <h3>2027.1.1: zıplamayan sayfalar</h3>
 <ul>
 <li><b>Firmware sayfası artık zıplamaz.</b> Sayfayı açmak ve <b>Rescan</b>, yeni değerleri var olan satırlara yazar; "Not read yet" gibi notlar satırın boyunu değiştirmez. Sayfa, sahne veya güç profili değişikliğini de izler.</li>
+<li><b>Kaydırıcıları büyüdü:</b> her biri kutunun tüm genişliğinde, kendi satırında durur.</li>
 <li>Genel bakıştaki CPU sıcaklığı artık titremez; Sağlık, GPU, Intel Undervolt ve GPU eğrisi sayfaları küçük zıplamalar olmadan açılır.</li>
 </ul>
 
@@ -39,6 +40,7 @@ yukarıdaki kutuda belirtilir; <b>Gözden geçir ve onayla…</b> listeyi açar.
 <h3>2027.1.1: güç ve sıcaklık sınırları</h3>
 <ul>
 <li><b>cTGP, Dynamic Boost, PL1 süresi ve sıcaklık sınırları</b>, değerlerini artık yalnızca Legion Pro 5 16IRX8'de değil, bunları listeleyen her modelde BIOS'tan alır. Dizüstünde henüz denenmemiştir.</li>
+<li><b>cTGP ve Dynamic Boost 1 W adımlarla ayarlanır,</b> BIOS'un listelediği en yüksek değere kadar. Her yazma geri okunur ve donanım yazılımı değeri tutmadıysa geri alınır. BIOS'ta böyle bir liste varsa Dynamic Boost 0 W'a (kapalı) inebilir; 0 W dizüstünde henüz denenmemiştir.</li>
 <li>Sahne sonrasındaki canlı doğrulama, Lenovo WMI ile yazılan sınırları da geri okur.</li>
 </ul>
 

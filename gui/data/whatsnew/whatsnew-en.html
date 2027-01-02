@@ -26,6 +26,7 @@ says so; <b>Review and approve…</b> leads to the list.</li>
 <h3>2027.1.1: steadier pages</h3>
 <ul>
 <li><b>The Firmware page no longer jumps.</b> Opening it and <b>Rescan</b> put the new values into the rows that are there, and notes such as "Not read yet" no longer change a row's height. The page also follows a scene or a changed power profile.</li>
+<li><b>Its sliders are larger:</b> each has a line of its own over the full width of its box.</li>
 <li>The CPU temperature in Overview no longer flickers, and the Health, GPU, Intel Undervolt and GPU Curve pages open without small jumps.</li>
 </ul>
 
@@ -38,6 +39,7 @@ says so; <b>Review and approve…</b> leads to the list.</li>
 <h3>2027.1.1: power and temperature limits</h3>
 <ul>
 <li><b>cTGP, Dynamic Boost, PL1 tau and the temperature limits</b> take their values from your BIOS on every model that lists them, not only on the Legion Pro 5 16IRX8. Not yet tried on a laptop.</li>
+<li><b>cTGP and Dynamic Boost go in steps of 1 W,</b> up to the highest value your BIOS lists. Every write is read back, and undone if the firmware did not keep it. Dynamic Boost can go down to 0 W (off) where the BIOS has such a list; 0 W has not been tried on a laptop yet.</li>
 <li>Live verification after a scene also reads back the limits written over Lenovo WMI.</li>
 </ul>
 
