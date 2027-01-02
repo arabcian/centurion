@@ -2,9 +2,9 @@
 # The checks of .github/workflows/ci.yml on your own computer, without root and without device access.
 #   scripts/ci-local.sh                    this checkout, every part
 #   scripts/ci-local.sh gui rust           only these parts: rust gpustress deny gui python
-#   scripts/ci-local.sh --prs 71 72        experimental with these pull requests merged in, tested once together
+#   scripts/ci-local.sh --prs 71 72        dev with these pull requests merged in, tested once together
 #   scripts/ci-local.sh --prs 71 72 gui    the same, only these parts
-#   scripts/ci-local.sh --base main        main as it is on GitHub; with --prs the pull requests are merged into it
+#   scripts/ci-local.sh --base stable      stable as it is on GitHub; with --prs the pull requests are merged into it
 # Exit code 0: at least one check ran and nothing failed. A part whose tool is missing is reported as SKIPPED, not as passed.
 set -uo pipefail
 self="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -37,7 +37,7 @@ flock -n 9 || { echo "another ci-local.sh is already running in $work" >&2; exit
 
 tree="$root"; own_tree=0
 if ((want_prs)) || [[ -n $base ]]; then
-  own_tree=1; base="${base:-experimental}"
+  own_tree=1; base="${base:-dev}"
   # A worktree of its own: the checkout you work in is not touched. It stays, so the next round builds only what changed.
   tree="$work/tree"
   refs=(); for n in "${prs[@]}"; do refs+=("+refs/pull/$n/head:refs/ci-local/$n"); done

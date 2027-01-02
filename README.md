@@ -22,7 +22,7 @@ More than a Linux alternative to Legion Space or Vantage, Centurion brings hardw
 Native Qt 6 / C++ interface · Rust privileged helpers · OpenRC and systemd · English and Turkish · local data, no telemetry.
 
 > [!NOTE]
-> This is the **experimental** branch: Centurion with the new interface, under its own package name (`centurion-experimental`) and its own version (year.month.build). It installs the same files as `centurion`, so one replaces the other; settings, Scenes and presets are shared. The stable program is on the [main branch](https://github.com/arabcian/centurion/tree/main).
+> Development happens on the **dev** branch; **stable** follows with each release. Until 2027.1.1 these branches were called `experimental` and `main`. The package is still named `centurion-experimental`, and its version is year.month.build. It installs the same files as the earlier `centurion` package (0.9.x, last version [0.9.2](https://github.com/arabcian/centurion/tree/v0.9.2)), so one replaces the other; settings, Scenes and presets are shared.
 
 > [!IMPORTANT]
 > Centurion's capabilities depend on your hardware, firmware, kernel and installed tools. **Read the [installation requirements](#requirements) before installing.** Missing dependencies can hide controls or leave entire features unavailable.
@@ -91,16 +91,16 @@ Install the appropriate kernel modules for your **running kernel**. Do not enabl
 
 ### Ready-made packages (no compiling)
 
-[Releases](https://github.com/arabcian/centurion/releases) carry x86_64 packages for Arch Linux, Fedora, Ubuntu and Debian, with their install commands. Those of this branch are named `centurion-experimental`, those of the stable program `centurion`. If you installed with `install.sh` before, run `sudo bash uninstall.sh` first: its polkit rule in `/etc` would override the packaged one.
+[Releases](https://github.com/arabcian/centurion/releases) carry x86_64 packages for Arch Linux, Fedora, Ubuntu and Debian, with their install commands. They are named `centurion-experimental`; those of the earlier 0.9.x line are named `centurion`. If you installed with `install.sh` before, run `sudo bash uninstall.sh` first: its polkit rule in `/etc` would override the packaged one.
 
-To build one of this branch with Docker: `bash packaging/build-package.sh docker ubuntu:26.04` (or `archlinux:base-devel`, `fedora:45`, `debian:13`). The result is in `dist/packages/<image>`.
+To build one of this source with Docker: `bash packaging/build-package.sh docker ubuntu:26.04` (or `archlinux:base-devel`, `fedora:45`, `debian:13`). The result is in `dist/packages/<image>`.
 
 ### From source
 
-This branch is Centurion Experimental. For the stable program use `--branch main`.
+`stable` has the last release. For the newest development state use `--branch dev`.
 
 ```sh
-git clone --branch experimental https://github.com/arabcian/centurion.git
+git clone --branch stable https://github.com/arabcian/centurion.git
 cd centurion
 sudo bash install.sh
 ```
@@ -125,11 +125,11 @@ Copy [`packaging/gentoo/sys-power/centurion-experimental/`](packaging/gentoo/sys
 sudo emerge --ask =sys-power/centurion-experimental-9999
 ```
 
-This live ebuild builds the experimental branch from git, replaces `sys-power/centurion` and installs dependencies according to USE flags. It builds with GCC; `USE=clang` builds with clang and lld (pulled in as build dependencies). `lto` works with both, `pgo` needs `clang`. External tools not available in the main Gentoo repository can be installed separately.
+This live ebuild builds the dev branch from git, replaces `sys-power/centurion` and installs dependencies according to USE flags. It builds with GCC; `USE=clang` builds with clang and lld (pulled in as build dependencies). `lto` works with both, `pgo` needs `clang`. External tools not available in the main Gentoo repository can be installed separately.
 
 ### Arch Linux (AUR)
 
-Use the [PKGBUILD](packaging/arch/centurion-experimental-git/) for `centurion-experimental-git` (live source of this branch; replaces `centurion`). Review dependencies and optional dependencies in the PKGBUILD; from its directory, run `makepkg -si` as a regular user.
+Use the [PKGBUILD](packaging/arch/centurion-experimental-git/) for `centurion-experimental-git` (live source of the dev branch; replaces `centurion`). Review dependencies and optional dependencies in the PKGBUILD; from its directory, run `makepkg -si` as a regular user.
 
 ### Fedora (COPR)
 
@@ -315,7 +315,7 @@ ctest --test-dir gui/build --output-on-failure
 ```
 
 All CI checks on your own computer, without root: `scripts/ci-local.sh`. To test several pull requests in one round,
-merged into `experimental` in a worktree of their own: `scripts/ci-local.sh --prs 71 72`. `--base main` uses the 0.9.x line instead.
+merged into `dev` in a worktree of their own: `scripts/ci-local.sh --prs 71 72`. `--base stable` uses the last release instead.
 
 CI includes Rust and GUI checks. Passing software tests does not qualify a hardware write on a new model. How to help: [CONTRIBUTING.md](CONTRIBUTING.md). Security problems: [SECURITY.md](SECURITY.md).
 

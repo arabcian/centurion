@@ -6,7 +6,7 @@ on:
     tags: ['v*']
   pull_request:
     paths: ['packaging/**', 'make-dist.sh', '.github/workflows/release.yml']
-  # Every Monday, all packages of experimental. GitHub starts schedules only from the copy of this file on main.
+  # Every Monday, all packages of dev. GitHub starts schedules only from the copy of this file on stable.
   schedule:
     - cron: '23 3 * * 1'
   workflow_dispatch:
@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event_name == 'schedule' && 'experimental' || '' }}
+          ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
           persist-credentials: false
       - name: The tag, the version and the release notes belong together
         if: startsWith(github.ref, 'refs/tags/')
@@ -62,7 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event_name == 'schedule' && 'experimental' || '' }}
+          ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
           persist-credentials: false
       - name: Build, then install and start it in a clean container
         run: bash packaging/build-package.sh docker '${{ matrix.image }}' out

@@ -8,7 +8,7 @@ Open an [issue](https://github.com/arabcian/centurion/issues/new) that says only
 Please have ready: the version (`centurion --version`), the distribution and package, and the steps to reproduce it.
 
 ## Which versions
-Fixes go into `experimental` first and then into the 0.9.x line on `main`. Older builds are not maintained.
+Fixes go into `dev` first and reach `stable` with the next release. Older builds are not maintained.
 
 ## What counts
 - A program without the right authorisation makes a helper write to hardware, files or settings.
