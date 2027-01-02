@@ -113,6 +113,7 @@ private:
     QPointer<limitui::LimitRow> tauLine_;  // Experimental: the row around them
     struct Summary { QString device; QPointer<limitui::BudgetCard> card; };
     QList<Summary> summaries_;  // Experimental: the power budget between the two sides of a device's page
+    void discardDrafts();       // every row back to the value the firmware has; nothing is written
     void refreshDrafts();       // Experimental: differences, unsaved marks and the power budget
     QLabel *waiting_ = nullptr, *waitingCount_ = nullptr;  // Experimental: what is set but not applied
     QPushButton *discard_ = nullptr, *compare_ = nullptr;

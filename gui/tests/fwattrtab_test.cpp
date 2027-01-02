@@ -484,6 +484,51 @@ static void steady(FwattrTab &f) {
     until([&] { return json("ec.json").value("ctgp") == 110; });
     idle(f);
     CHECK(asked("gpu_nv_ctgp: 100 ") == 1 && row(f, "ppt_pl1_spl").spin->value() == 65 && spin->value() == 110);
+    // Rescan: the new values go into the rows that are there, and values not applied are dropped.
+    settle();
+    Unrest rows;  // the part over the bar, whose count of waiting changes goes
+    rows.watch(*f.tabs_);
+    const QSize room = f.tabs_->size();
+    put("ec.json", QJsonObject{{"ctgp", 105}, {"boost_up", 15}, {"boost_down", 10}});
+    f.rescan_->click();
+    CHECK(f.wmiReading_ && row(f, "gpu_nv_ctgp").baselineNote->isHidden() && spin->value() == 110);
+    idle(f);
+    settle();
+    CHECK(row(f, "gpu_nv_ctgp").spin == spin && spin->value() == 105 && row(f, "ppt_pl2_sppt").spin->value() == 80);
+    for (const QString &s : std::as_const(rows.seen)) std::fprintf(stderr, "rescan: %s\n", qPrintable(s));
+    CHECK(f.tabs_->size() == room && bar->value() == 20 && std::none_of(rows.seen.cbegin(), rows.seen.cend(), [](const QString &s) { return s.startsWith("resize") || s.startsWith("removed") || s.startsWith("hide"); }));
+    // No answer is said in the row, and neither that nor any other note changes a size on the page.
+    const auto still = [&](const char *when) {
+        settle();
+        QStringList moved = rows.seen.filter(QRegularExpression("^(resize|move) "));
+        const QString own = '"' + row(f, "gpu_nv_ctgp").baselineNote->text() + '"';  // the note takes its own place
+        moved.removeIf([&](const QString &s) { return s.contains(own); });
+        for (const QString &s : moved) std::fprintf(stderr, "%s: %s\n", when, qPrintable(s));
+        CHECK(moved.isEmpty() && bar->value() == 20);
+        rows.seen.clear();
+    };
+    for (const int width : {1200, 700}) {  // the rail beside the name, and on a line of its own
+        f.resize(width, 420);
+        settle();
+        bar->setValue(20);
+        rows.watch(*f.tabs_);
+        put(root + "/deaf", "1");
+        f.rescan_->click();
+        idle(f);
+        CHECK(row(f, "gpu_nv_ctgp").baselineNote->isVisible() && row(f, "gpu_nv_ctgp").baselineNote->text() == "Unavailable" && shown(spin) == "—");
+        still("unavailable");
+        for (const QString &note : {QStringLiteral("Not read yet"), QString(300, QLatin1Char('x')) + ' ' + QString(300, QLatin1Char('y'))}) {
+            f.showUnknown(row(f, "gpu_nv_ctgp"), note, {});
+            still("note");
+        }
+        QFile::remove(root + "/deaf");
+        f.rescan_->click();
+        idle(f);
+        CHECK(row(f, "gpu_nv_ctgp").baselineNote->isHidden() && spin->value() == 105);
+        still("read again");
+    }
+    f.resize(1200, 420);
+    settle();
     // Neither a message under the page nor another power profile takes room from it.
     const QSize page = f.tabs_->size();
     f.showStatus(QString(300, QLatin1Char('x')) + ' ' + QString(300, QLatin1Char('y')), 0);
