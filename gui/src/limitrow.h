@@ -17,6 +17,7 @@
 #include <QResizeEvent>
 #include <QSlider>
 #include <QStyleOptionSlider>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -590,13 +591,29 @@ public:
         return row;
     }
     int rows(bool right) const { return count_[right]; }
-    const QList<LimitRow *> &lines(bool right) const { return lines_[right]; }
+    /// The same column widths in every row, from the widest text each column has to hold.
+    void align() {
+        const QList<LimitRow *> lines = lines_[0] + lines_[1];
+        int name = 0, value = 0, keys = 0, delta = 0;
+        for (LimitRow *line : lines) {
+            for (QWidget *w : line->findChildren<QWidget *>()) w->ensurePolished();
+            const auto &p = line->parts();
+            p.name->layout()->invalidate();
+            name = std::max(name, p.name->sizeHint().width());
+            if (p.value) value = std::max(value, p.value->sizeHint().width());
+            keys = std::max(keys, p.keys->sizeHint().width());
+            if (p.delta) delta = std::max(delta, p.delta->fontMetrics().horizontalAdvance(QStringLiteral("+000 °C")));
+        }
+        for (LimitRow *line : lines) line->setColumns(std::min(name, 260), delta, value, keys);
+    }
     QSize minimumSizeHint() const override { return {std::max(need(false), need(true)), grid_->minimumSize().height()}; }
     QSize sizeHint() const override { return minimumSizeHint(); }
 
 protected:
     bool event(QEvent *e) override {
         if (e->type() == QEvent::Resize || e->type() == QEvent::Show || e->type() == QEvent::LayoutRequest) arrange();
+        // Started in the tray, the page is built before the sheet with its fonts is there; the rows get theirs after this event.
+        if (e->type() == QEvent::StyleChange) QTimer::singleShot(0, this, &LimitBoard::align);
         return QWidget::event(e);
     }
 

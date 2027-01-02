@@ -728,22 +728,6 @@ static QWidget *stacked(std::initializer_list<QWidget *> parts, bool across = fa
     return host;
 }
 
-// The same column widths in every row of a page, from the widest text each column has to hold.
-static void alignRows(const QList<limitui::LimitRow *> &lines) {
-    int name = 0, value = 0, keys = 0, delta = 0;
-    for (limitui::LimitRow *line : lines) {
-        for (QWidget *w : line->findChildren<QWidget *>()) w->ensurePolished();
-        const auto &p = line->parts();
-        p.name->layout()->invalidate();
-        name = std::max(name, p.name->sizeHint().width());
-        // The widest value with its unit, and the arrows: the size hint may still be that of another font.
-        if (p.value) value = std::max({value, p.value->sizeHint().width(), p.value->fontMetrics().horizontalAdvance(QStringLiteral("000 °C")) + 50});
-        keys = std::max(keys, p.keys->sizeHint().width());
-        if (p.delta) delta = std::max(delta, p.delta->fontMetrics().horizontalAdvance(QStringLiteral("+000 °C")));
-    }
-    for (limitui::LimitRow *line : lines) line->setColumns(std::min(name, 260), delta, value, keys);
-}
-
 // Experimental: what each row says about its value, and the scales over the panels. From the editors only.
 void FwattrTab::refreshDrafts() {
     for (const Row &row : std::as_const(rows_)) {
@@ -1058,7 +1042,7 @@ void FwattrTab::rebuild() {
         if (!board) pl->addStretch();
         scroll->setWidget(page);
         tabs_->addTab(scroll, it.key());
-        if (board) alignRows(board->lines(false) + board->lines(true));
+        if (board) board->align();
     }
     for (int i = 0; i < tabs_->count(); ++i)
         if (tabs_->tabText(i) == selectedTab) { tabs_->setCurrentIndex(i); break; }

@@ -511,7 +511,6 @@ static void steady(FwattrTab &f) {
     for (const int width : {1200, 700}) {  // with and without the difference to the factory value
         f.resize(width, 420);
         settle();
-        for (const auto &r : std::as_const(f.rows_)) CHECK(!r.slider || r.slider->width() >= r.line->width() - 30);  // the rail has the whole row
         bar->setValue(20);
         rows.watch(*f.tabs_);
         put(root + "/deaf", "1");
@@ -573,6 +572,24 @@ static void window() {
     CHECK(requests("status").isEmpty());
 }
 
+/// Built before the sheet is there, as when Centurion starts in the tray; then the window takes every width.
+static void sizes() {
+    qApp->setStyleSheet({});
+    FwattrTab f;
+    theme::applySheet(*qApp);
+    f.resize(900, 900);
+    f.show();
+    idle(f);
+    for (int width = 900; width <= 3840; width += 20) {
+        f.resize(width, 900);
+        QCoreApplication::processEvents();
+        for (const auto &r : std::as_const(f.rows_)) {
+            CHECK(r.spin->width() >= r.spin->sizeHint().width());  // the value with its unit
+            CHECK(!r.slider || r.slider->width() >= r.line->width() - 30);  // the rail has the whole row
+        }
+    }
+}
+
 int firmwareTest(int argc, char **argv) {
     const QByteArray test = argc > 2 ? argv[2] : "";
     QTemporaryDir dir;
@@ -607,6 +624,7 @@ int firmwareTest(int argc, char **argv) {
     unlock::Manager::instance().session_ = 1;
     answerDialogs();
     if (test == "window") window();
+    else if (test == "sizes") sizes();
     else {
         FwattrTab f;
         f.resize(1200, 800);
