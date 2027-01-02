@@ -16,7 +16,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   not listed is refused; the message names the accepted ones. Not tried on a laptop yet.
 - **On the Legion Pro 7 16AFR10H, cTGP and Dynamic Boost take every watt again.** Its BIOS list holds only Lenovo's own steps (15, 20 and 25 W for Dynamic
   Boost), while the firmware also takes the values in between and below. Scenes with such a value were refused, and the Firmware page started its sliders at
-  the lowest step. The list now only gives the maximum there; the minimum is 5 W for cTGP and 1 W for Dynamic Boost, as before.
+  the lowest step. The list now only gives the maximum there; cTGP starts at 5 W as before, Dynamic Boost now at 0 W. At 0 W the
+  firmware takes Dynamic Boost as off and the kernel may stop listing it; Centurion keeps the row and can set it again through Lenovo WMI. 0 W has not been
+  tried on a laptop yet.
 - **PL1 tau and the CPU and GPU temperature limits are open on every model** whose BIOS lists them as writable, where the kernel gives no range for them.
   Before, only the Legion Pro 5 16IRX8 had them. Range, steps and default are the BIOS's own; the values are written in Custom only and read back. On AMD
   the firmware may store PL1 tau without using it. Not tried on a laptop yet.

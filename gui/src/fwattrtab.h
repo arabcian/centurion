@@ -32,6 +32,7 @@ struct FwAttr {
     QString wmiKey;              // helper knob key; empty = normal sysfs attribute
     int wmiMin = 0, wmiMax = 0;  // range used for these (none from firmware)
     QList<int> wmiAllowed;       // the only values this firmware accepts (ascending); empty = the whole range
+    int lowest() const { return wmiAllowed.contains(0) ? 0 : 1; }  // 0 only where the helper lists it
     bool viaWmi() const { return !wmiKey.isEmpty(); }
 };
 

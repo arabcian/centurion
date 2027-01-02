@@ -68,6 +68,11 @@ int firmwareHelper(char **argv) {
             if (ec.contains(key) && !has("deaf")) { o["value"] = ec.value(key); o["writable"] = !has("fixed"); }
             else { o["error"] = "no answer"; o["writable"] = false; }
             if (has("list") && key == QByteArray("ctgp")) { o["min"] = 80; o["max"] = 150; o["allowed"] = QJsonArray{80, 85, 120, 130, 135, 150}; }
+            if (has("zero") && key == QByteArray("boost_up")) {
+                QJsonArray all;
+                for (int w = 0; w <= 25; ++w) all << w;
+                o["min"] = 0; o["allowed"] = all;
+            }
             values[key] = o;
         }
         if (ec.contains("pl1_tau")) {
@@ -310,6 +315,24 @@ static void limits(FwattrTab &f) {
     f.rebuild();
     idle(f);
     CHECK(row(f, "gpu_nv_ctgp").info.wmiAllowed.isEmpty() && row(f, "gpu_nv_ctgp").spin->singleStep() == 1);
+
+    // Dynamic Boost of 0 W where the helper lists it: set, shown, kept for a scene and left again.
+    const int boost = json("ec.json").value("boost_up").toInt();
+    put(root + "/zero", "1");
+    f.rebuild();
+    idle(f);
+    CHECK(row(f, "gpu_nv_ppab").spin->minimum() == 0 && row(f, "gpu_nv_ppab").spin->value() == boost);
+    for (const int watts : {0, boost}) {
+        row(f, "gpu_nv_ppab").spin->setValue(watts);
+        row(f, "gpu_nv_ppab").apply->click();
+        idle(f);
+        CHECK(json("ec.json").value("boost_up") == watts && row(f, "gpu_nv_ppab").wmiWritable && row(f, "gpu_nv_ppab").spin->value() == watts);
+        CHECK(f.wmiValues().value("gpu_nv_ppab", -1) == watts);
+    }
+    QFile::remove(root + "/zero");
+    f.rebuild();
+    idle(f);
+    CHECK(row(f, "gpu_nv_ppab").spin->minimum() == 1);
 
     // The inspector's access column: the app lock and a row that may not be written (FW-10).
     bool sourcesShown = false;  // the power limit sources button is in the dialog, not just created

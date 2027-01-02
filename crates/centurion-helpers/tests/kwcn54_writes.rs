@@ -418,13 +418,25 @@ fn gpu_limits_follow_the_firmware_list_on_every_model() {
         ("16AFR10H", &PRO7, || {
             let status = &wmi::status(false)["values"];
             assert_eq!([&status["ctgp"]["min"], &status["ctgp"]["max"], &status["boost_up"]["min"], &status["boost_up"]["max"]],
-                [&json!(5), &json!(115), &json!(1), &json!(25)], "{status}");
-            refused(&[json!({"ctgp": 4}), json!({"ctgp": 116}), json!({"boost_up": 0}), json!({"boost_up": 26}), json!({"ctgp": 99, "boost_up": 26})]);
+                [&json!(5), &json!(115), &json!(0), &json!(25)], "{status}");
+            refused(&[json!({"ctgp": 4}), json!({"ctgp": 0}), json!({"ctgp": 116}), json!({"boost_up": -1}), json!({"boost_up": 26}), json!({"ctgp": 99, "boost_up": 26})]);
             assert!(wmi::check_power_attribute("gpu_nv_ctgp", 99).is_ok() && wmi::check_power_attribute("gpu_nv_ppab", 1).is_ok());
             assert!(apply(json!({"ctgp": 99, "boost_up": 1})));
             let mut writes = sent();
             writes.sort_unstable();
             assert_eq!(writes, [(BOOST, 1), (CTGP, 99)]);
+        }),
+        // 0 W of Dynamic Boost, without a kernel attribute: it can be left again, and a failed write goes back to it.
+        ("16AFR10H at 0 W", &PRO7, || {
+            assert!(apply(json!({"boost_up": 0})));
+            let status = &wmi::status(false)["values"]["boost_up"];
+            assert_eq!([&status["value"], &status["writable"]], [&json!(0), &json!(true)], "{status}");
+            assert!(status.get("baseline_issue").is_none() && wmi::check_power_attribute("gpu_nv_ppab", 0).is_ok());
+            assert!(apply(json!({"boost_up": 20})) && apply(json!({"boost_up": 0})));
+            assert_eq!(sent(), [(BOOST, 0), (BOOST, 20), (BOOST, 0)]);
+            ec(|e| e.lost = CTGP);
+            assert!(!apply(json!({"boost_up": 10, "ctgp": 99})));
+            ec(|e| assert_eq!(e.boost, 0));
         }),
         ("16AFR10H with a smaller Dynamic Boost", &[PRO7[0], PRO7[1], PRO7[2], ("LAB_GPU_MAX", "115")], || {
             ec(|e| { e.small_gpu = true; e.boost = 15; e.ctgp = 75; });
@@ -437,7 +449,7 @@ fn gpu_limits_follow_the_firmware_list_on_every_model() {
             kernel_attribute("gpu_nv_ppab", 25, 0, 0);
             let status = &wmi::status(false)["values"];
             assert_eq!([&status["ctgp"]["min"], &status["ctgp"]["max"], &status["boost_up"]["max"]], [&json!(5), &json!(115), &json!(25)], "{status}");
-            refused(&[json!({"ctgp": 116}), json!({"boost_up": 26})]);
+            refused(&[json!({"ctgp": 116}), json!({"boost_up": 26}), json!({"boost_up": 0})]);
             assert!(apply(json!({"ctgp": 83, "boost_up": 12})));
         }),
     ]);
