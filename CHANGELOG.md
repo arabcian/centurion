@@ -14,6 +14,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **A setting that does not hold no longer costs another one its original value.** When a narrower setting (energy preference of the E-cores) went back and the
   general one stayed, a later restore reported success but left those cores changed.
 
+### Changed
+- **Gentoo:** the dev branch ebuild is now `sys-power/centurion-dev` (was `centurion-experimental`), after the branch it builds. The
+  [centurion overlay](https://github.com/arabcian/centurion-overlay) has the releases as `sys-power/centurion`, and there Portage renames an installed
+  `centurion-experimental` by itself. With a copy in a local overlay, unmerge the old one first. `LICENSE` now names CC0-1.0 and ISC too, which two crates use.
+
 ## [2027.1.1] - 2027-01-02
 
 Published as a beta.
