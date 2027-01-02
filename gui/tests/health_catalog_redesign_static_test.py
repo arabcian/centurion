@@ -23,7 +23,7 @@ catalog = health.split('void HealthTab::rebuildToolCatalog() {', 1)[1].split('\n
 card = health.split('QWidget *HealthTab::toolButton(', 1)[1].split('\nvoid HealthTab::rebuildToolCatalog()', 1)[0]
 
 checks = {
-    'search and page title still available': has_all('healthDirectoryTitle', 'healthToolSearch', 'Search by symptom, device or code'),
+    'search and page title still available': has_all('healthToolSearch', 'Search by symptom, device or code'),
     'status counters, tiles and note removed from System Tools': all(x not in catalog for x in ('healthStatusTile', 'overview_->cards()', 'statusNote', 'Needs attention', 'Not checked')),
     'symptoms are routed only from System Overview': 'Diagnose a symptom…' in overview and 'Q_EMIT triage(key)' in overview and 'healthSymptomTile' not in health and 'diagnostics_->startTriage(category)' in health,
     'all six H18 category keys still valid': all(f'QStringLiteral("{x}")' in triage for x in ('gpu', 'storage', 'radio', 'sleep', 'cpu', 'crash')),

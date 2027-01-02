@@ -51,7 +51,7 @@ QWidget *LightingAccess::controls(QWidget *parent) {
     status->setTextFormat(Qt::PlainText);
     status->setWordWrap(true);
     auto *mark = new QLabel(box);
-    if (mark) row->addWidget(mark);
+    row->addWidget(mark);
     auto *toggle = new QPushButton(box);
     row->addWidget(status, 0);
     row->addWidget(toggle);
@@ -65,15 +65,12 @@ QWidget *LightingAccess::controls(QWidget *parent) {
         else if (granted_) status->setText(tr("Keyboard lighting unlocked"));
         else if (!error_.isEmpty()) status->setText(error_);
         else status->setText(tr("Unlock to change keyboard lighting."));
-        toggle->setText(granted_ ? tr("Release administrator rights") : tr("Enable administrator rights"));
-        if (mark) {
-            mark->setPixmap(glyphs::icon(granted_ ? QStringLiteral("check") : QStringLiteral("lock")).pixmap(16, 16));
-            status->setProperty("tone", granted_ ? "ok" : !error_.isEmpty() ? "warn" : "");
-            status->style()->unpolish(status);
-            status->style()->polish(status);
-            toggle->setText(granted_ ? tr("Release rights") : tr("Enable administrator rights"));
-            toggle->setToolTip(granted_ ? tr("Release administrator rights") : QString());
-        }
+        mark->setPixmap(glyphs::icon(granted_ ? QStringLiteral("check") : QStringLiteral("lock")).pixmap(16, 16));
+        status->setProperty("tone", granted_ ? "ok" : !error_.isEmpty() ? "warn" : "");
+        status->style()->unpolish(status);
+        status->style()->polish(status);
+        toggle->setText(granted_ ? tr("Release rights") : tr("Enable administrator rights"));
+        toggle->setToolTip(granted_ ? tr("Release administrator rights") : QString());
         toggle->setEnabled(!pending_);
     };
     connect(this, &LightingAccess::changed, box, refresh);

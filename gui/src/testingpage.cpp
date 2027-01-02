@@ -146,7 +146,6 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     layout->addWidget(tabs_, 1);
     tabs_->setDocumentMode(false);
 
-    const int lead = 1;  // the stretch before the first control
     const auto addButton = [this](Pane &pane, const QString &label, auto action) {
         auto *b = new QPushButton(label, pane.widget);
         pane.controls->insertWidget(pane.controls->count() - 1, b);
@@ -190,7 +189,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         tr("Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds. The load test runs the same reads every time and shows temperature and speed as it goes. Watch temperatures starts no load: use it for your own workload, and to compare HCTM or APST values over several runs."));
     nvmeDrive_ = new QComboBox(nvme.widget);
     nvmeDrive_->setAccessibleName(tr("Drive to load"));
-    nvme.controls->insertWidget(0 + lead, nvmeDrive_);
+    nvme.controls->insertWidget(1, nvmeDrive_);
     nvmeLoadStart_ = addButton(nvme, tr("Start load test"), [this] { startLoad(); });
     nvmeLoadStart_->setToolTip(tr("Read from the drive for three minutes and record its temperature, speed and throttling. It writes nothing and stops at the drive's warning temperature."));
     nvmeLoadStop_ = addButton(nvme, tr("Stop"), [this] { cancelSampling(); });
@@ -219,10 +218,10 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     limitsLength_ = new QComboBox(limits.widget);
     limitsLength_->setAccessibleName(tr("Length of the observation"));
     for (int minutes : {1, 5, 15, 30, 60}) limitsLength_->addItem(tr("%1 min").arg(minutes), minutes);
-    limits.controls->insertWidget(0 + lead, limitsLength_);
+    limits.controls->insertWidget(1, limitsLength_);
     limitsGpu_ = new QCheckBox(tr("Live GPU readings"), limits.widget);
     limitsGpu_->setToolTip(tr("Reads GPU power, the driver's limit, load and temperature through NVML and the speed and errors of its PCIe link with every sample, only while the GPU is already awake. The GPU cannot go to sleep while this runs. Off: the GPU is left alone."));
-    limits.controls->insertWidget(1 + lead, limitsGpu_);
+    limits.controls->insertWidget(2, limitsGpu_);
     limitsStart_ = addButton(limits, tr("Start observation"), [this] { startWatch(); });
     limitsStop_ = addButton(limits, tr("Stop"), [this] { watch_->stop(); });
     limitsSave_ = addButton(limits, tr("Save setup"), [this] { saveRecipe(); });
@@ -255,7 +254,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     wmiAction_ = new QComboBox(wmi.widget);
     wmiAction_->setAccessibleName(tr("Action to correlate"));
     wmiAction_->addItems({QStringLiteral("Fn+Q"), QStringLiteral("Fn+Space"), tr("Camera switch"), tr("Charger change"), tr("Other single action")});
-    wmi.controls->insertWidget(0 + lead, wmiAction_);
+    wmi.controls->insertWidget(1, wmiAction_);
     wmiIdleButton_ = addButton(wmi, tr("Capture quiet window"), [this] { startWmi(true); });
     wmiActionButton_ = addButton(wmi, tr("Capture action window"), [this] { startWmi(false); });
     wmiStop_ = addButton(wmi, tr("Stop"), [this] { stopWmi(false); });
@@ -265,7 +264,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     sleepCount_ = new QComboBox(sleep.widget);
     sleepCount_->setAccessibleName(tr("Number of sleeps"));
     for (int count : {1, 3, 10, 20}) sleepCount_->addItem(tr("Sleeps: %1").arg(count), count);
-    sleep.controls->insertWidget(0 + lead, sleepCount_);
+    sleep.controls->insertWidget(1, sleepCount_);
     sleepStart_ = addButton(sleep, tr("Start sleep test…"), [this] { startSleep(); });
     sleepStop_ = addButton(sleep, tr("Stop"), [this] {
         sleep_->stop();
@@ -1077,7 +1076,7 @@ void TestingPage::startLoad() {
         updateControls();
     });
     if (!nvmeWatch_) startNvmeWatch(true);
-    if (nvmeTabs_) nvmeTabs_->setCurrentIndex(0);
+    nvmeTabs_->setCurrentIndex(0);
     panes_[Nvme].status->setText(tr("Starting the load test…"));
     updateControls();
     load_->start(privileged::pkexecPath());
@@ -1139,7 +1138,7 @@ void TestingPage::readNvme() {
         if (result.ok()) {
             nvmeReport_ = healthtesting::nvmeThermal(nvmeReference_, result.json);
             showNvme();
-            if (nvmeTabs_) nvmeTabs_->setCurrentIndex(1);
+            nvmeTabs_->setCurrentIndex(1);
             nvmeNow_ = result.json;
             nvmeReadAt_ = QDateTime::currentDateTime();
             if (nvmeReference_.isEmpty()) {
@@ -1153,24 +1152,13 @@ void TestingPage::readNvme() {
 }
 
 void TestingPage::showNvme() {
-    if (nvmeTabs_) {
-        if (!nvmeReport_.code.isEmpty()) showReport(Nvme, nvmeReport_);
-        diag::Report runs;
-        runs.code = QStringLiteral("testing-nvme-runs");
-        runs.title = tr("NVMe Temperature Watch");
-        healthtesting::nvmeCurve(nvmeLastWatch_, runs);
-        healthtesting::nvmeSettings(nvmeRuns_, runs);
-        if (!runs.findings.isEmpty() || !runs.tables.isEmpty()) nvmeRunsView_->setReport(runs);
-        return;
-    }
-    auto report = nvmeReport_;
-    if (report.code.isEmpty()) {
-        report.code = QStringLiteral("testing-nvme");
-        report.title = tr("NVMe Temperature Watch");
-    }
-    healthtesting::nvmeCurve(nvmeLastWatch_, report);
-    healthtesting::nvmeSettings(nvmeRuns_, report);
-    showReport(Nvme, report);
+    if (!nvmeReport_.code.isEmpty()) showReport(Nvme, nvmeReport_);
+    diag::Report runs;
+    runs.code = QStringLiteral("testing-nvme-runs");
+    runs.title = tr("NVMe Temperature Watch");
+    healthtesting::nvmeCurve(nvmeLastWatch_, runs);
+    healthtesting::nvmeSettings(nvmeRuns_, runs);
+    if (!runs.findings.isEmpty() || !runs.tables.isEmpty()) nvmeRunsView_->setReport(runs);
 }
 
 /// Reads only and starts no load, so it goes on while another page is open or the PIN lock has closed. Beside a load test it
@@ -1181,7 +1169,7 @@ void TestingPage::startNvmeWatch(bool besideLoad) {
     nvmeWatch_->name = nvmeDrive_->currentData().toString();
     nvmeWatch_->apstBefore = healthtesting::nvmeTolerance(nvmeWatch_->name);
     nvmeWatchBesideLoad_ = besideLoad;
-    if (nvmeTabs_) nvmeTabs_->setCurrentIndex(0);
+    nvmeTabs_->setCurrentIndex(0);
     const auto generation = ++nvmeWatchGeneration_;
     if (!besideLoad) {
         panes_[Nvme].status->setText(tr("Watching the temperatures…"));

@@ -489,11 +489,6 @@ Pil değişimi bu kayıtlardan belirlenemez.</translation></message>
             <translation>Etkin eğriler</translation>
         </message>
         <message>
-            <location filename="work/gui/src/bootpage.cpp" line="88"/>
-            <source>A boot is "unclean" when the next boot found it never closed: a crash, hang or forced power-off. Kernel events are recorded when a boot ends cleanly, so an unclean boot has none; its last saved kernel-log lines and the pstore records of the crash are shown instead. A repeatedly unclean boot with the same curve in effect points at that curve.</source>
-            <translation>Bir açılış, sonraki açılış onu hiç kapanmamış bulduğunda "kirli" sayılır: çökme, donma ya da zorla güç kesme. Çekirdek olayları açılış temiz biterken kaydedildiği için kirli bir açılışta olay yoktur; onun yerine son kaydedilen çekirdek günlüğü satırları ve çökmenin pstore kayıtları gösterilir. Aynı eğri etkinken tekrar tekrar kirli biten açılışlar o eğriyi işaret eder.</translation>
-        </message>
-        <message>
             <location filename="work/gui/src/bootpage.cpp" line="105"/>
             <source>health-reader is not installed.</source>
             <translation>health-reader kurulu değil.</translation>
@@ -2570,11 +2565,6 @@ Bir adım geri alınamadı; "Lenovo logosuna dön" varsayılanı geri getirir.</
             <location filename="work/gui/src/healthtab.cpp" line="597"/>
             <source>%1: %2 rows from this session. Click the day again to show all.</source>
             <translation>%1: bu oturumdan %2 satır. Hepsini görmek için günü tekrar tıklayın.</translation>
-        </message>
-        <message>
-            <location filename="../src/healthtab.cpp" line="116"/>
-            <source>HEALTH CENTER</source>
-            <translation>SAĞLIK MERKEZİ</translation>
         </message>
         <message>
             <location filename="../src/healthtab.cpp" line="121"/>
@@ -8044,10 +8034,6 @@ Aralık tek bir grup olarak eklenir. Geri almak için Kurallar bölümünde grub
             <translation>İncelendi</translation>
         </message>
         <message>
-            <source>  ·  %1 reviewed</source>
-            <translation>  ·  %1 incelendi</translation>
-        </message>
-        <message>
             <source>Are you sure you want to mark this warning as reviewed?
 %1</source>
             <translation>Bu uyarıyı incelendi olarak işaretlemek istediğinizden emin misiniz?
@@ -8342,11 +8328,6 @@ Kaydetmeden önce seri numaraları, UUID, MAC ve IP adresleri değiştirildi.</t
             <translation>Bazı öğelerin ayrıntılı incelenmesi gerekiyor</translation>
         </message>
         <message>
-            <location filename="../src/overviewpage.cpp" line="211"/>
-            <source>No unreviewed issues in checked areas</source>
-            <translation>Denetlenen alanlarda incelenmemiş sorun yok</translation>
-        </message>
-        <message>
             <location filename="../src/overviewpage.cpp" line="212"/>
             <source>More information is needed</source>
             <translation>Daha fazla bilgi gerekiyor</translation>
@@ -8390,11 +8371,6 @@ Kaydetmeden önce seri numaraları, UUID, MAC ve IP adresleri değiştirildi.</t
             <location filename="../src/overviewpage.cpp" line="80"/>
             <source>Refresh recorded indicators without running a hardware stress test.</source>
             <translation>Donanım stres testi çalıştırmadan kayıtlı göstergeleri yenile.</translation>
-        </message>
-        <message>
-            <location filename="../src/overviewpage.cpp" line="224"/>
-            <source>%1 normal  ·  %2 to review  ·  %3 needing attention  ·  %4 not checked</source>
-            <translation>%1 normal  ·  %2 incelenecek  ·  %3 ilgilenilmeli  ·  %4 denetlenmedi</translation>
         </message>
         <message>
             <location filename="../src/overviewpage.cpp" line="243"/>
@@ -11350,10 +11326,6 @@ Ayrıntılar için Sağlık → dGPU gücü.</translation>
         <message>
             <source>Every power supply as the kernel reports it (capacity, cycles, charge limits).</source>
             <translation>Çekirdeğin bildirdiği her güç kaynağı (kapasite, döngü sayısı, şarj sınırları).</translation>
-        </message>
-        <message>
-            <source>Quick actions:</source>
-            <translation>Hızlı işlemler:</translation>
         </message>
         <message>
             <source>Changes here last until the next boot. To keep one, use Configuration Files.</source>
@@ -18324,7 +18296,6 @@ GPU bütçesi (0-1): GPU'nun CPU'nun bıraktığını aldığı yerde CPU güç 
         <message><source>boot calibration: session %1 of %2 running</source><translation>açılış kalibrasyonu: %1. oturum / %2 çalışıyor</translation></message>
         <message><source>calibration scheduled for the next boot (%1 × %2 min)</source><translation>kalibrasyon bir sonraki açılışa planlandı (%1 × %2 dk)</translation></message>
         <message><source>boot calibration %1: %2 of %3 session(s)</source><translation>açılış kalibrasyonu %1: %2 / %3 oturum</translation></message>
-        <message><source>Autotune: a hardware-aware preset for the chosen goal, reviewed before anything is applied.</source><translation>Autotune: seçilen hedef için donanıma duyarlı bir ön ayar; hiçbir şey uygulanmadan önce gözden geçirilir.</translation></message>
         <message><source>At the next boot the boot preset and scenes are held (the machine stays at its boot state),
 and the sessions run once it is on AC and nobody has touched it for 5 minutes.
 A key press or mouse move stops the running session cleanly (its runs are kept); it resumes
@@ -36845,14 +36816,6 @@ Bu, firmware kodundan okundu ve donanımda denenmedi. Dizüstü sonrasında aç�
             <translation>⚠ aralık yok</translation>
         </message>
         <message>
-            <source>CPU PL1 tau (time window)</source>
-            <translation>CPU PL1 tau (zaman aralığı)</translation>
-        </message>
-        <message>
-            <source>🔒 read-only</source>
-            <translation>🔒 salt okunur</translation>
-        </message>
-        <message>
             <source>&lt;span style='color:%1'&gt;⚙&lt;/span&gt; &lt;b&gt;cTGP&lt;/b&gt;, &lt;b&gt;power performance aware boost&lt;/b&gt; and &lt;b&gt;GPU to CPU dynamic boost&lt;/b&gt; are reported by the firmware without a valid range (min = max = 0), so the kernel refuses to write them through sysfs. These three are written directly through the Lenovo WMI method (&lt;tt&gt;\_SB.GZFD.WMAE&lt;/tt&gt;) with &lt;tt&gt;acpi_call&lt;/tt&gt; and read back from it. The values come from the firmware's own list. Firmware without one gets fixed limits: Dynamic Boost 1–25 W, cTGP from 5 W up to the vBIOS max power limit of the GPU minus Dynamic Boost (150 W on an RTX 5080 Laptop). 0 is never written: the firmware would drop the attribute. Needs the &lt;tt&gt;acpi_call&lt;/tt&gt; module.</source>
             <translation>&lt;span style='color:%1'&gt;⚙&lt;/span&gt; Donanım yazılımı &lt;b&gt;cTGP&lt;/b&gt;, &lt;b&gt;güç ve performansa duyarlı hız yükseltme&lt;/b&gt; ve &lt;b&gt;GPU’dan CPU’ya dinamik hız yükseltme&lt;/b&gt; için geçerli bir aralık bildirmez (min = max = 0). Bu yüzden çekirdek, sysfs üzerinden yazmayı reddeder. Üç değer de &lt;tt&gt;acpi_call&lt;/tt&gt; ile Lenovo WMI yöntemi (&lt;tt&gt;\_SB.GZFD.WMAE&lt;/tt&gt;) üzerinden doğrudan yazılır ve okunur. Seçilebilen değerler donanım yazılımının kendi listesinden gelir. Liste yoksa sabit sınırlar kullanılır: Dynamic Boost için 1–25 W, cTGP için 5 W ile vBIOS’taki azami güç sınırından Dynamic Boost çıkarılınca kalan değer arası (RTX 5080 Laptop için 150 W). Donanım yazılımı özniteliği kaldıracağı için 0 yazılmaz. &lt;tt&gt;acpi_call&lt;/tt&gt; modülü gereklidir.</translation>
         </message>
@@ -37156,10 +37119,8 @@ sysfs limitleri önceki değerlerine döndürülsün mü?</numerusform>
             <translation>, kararlı %1–%2 dev/dk</translation>
         </message>
         <message>
-            <source>Measured after apply (%1 s)
-%2</source>
-            <translation>Uygulama sonrası ölçüm (%1 sn)
-%2</translation>
+            <source>Measured after apply (%1 s)</source>
+            <translation>Uygulama sonrası ölçüm (%1 sn)</translation>
         </message>
         <message><source>Fan response after Apply</source><translation>Uygulama sonrası fan tepkisi</translation></message>
         <message><source>Nothing measured yet.</source><translation>Henüz ölçüm yok.</translation></message>
@@ -37167,10 +37128,6 @@ sysfs limitleri önceki değerlerine döndürülsün mü?</numerusform>
         <message>
             <source>Fan response sensors unavailable.</source>
             <translation>Fan tepkisini ölçen sensörler kullanılamıyor.</translation>
-        </message>
-        <message>
-            <source>&lt;span style='color:%1'&gt;Current profile is &lt;b&gt;%2&lt;/b&gt; — the curve is stored but only takes effect in Custom.&lt;/span&gt;</source>
-            <translation>&lt;span style='color:%1'&gt;Geçerli profil &lt;b&gt;%2&lt;/b&gt;. Eğri kaydedilir ve yalnızca Özel profilde etkinleşir.&lt;/span&gt;</translation>
         </message>
         <message>
             <source>One curve for all fans: each point sets the fan &lt;b&gt;level&lt;/b&gt; (1–10) for a temperature step. Every fan turns the level into its own RPM at its own sensor's temperature — see the table. Drag a point; the curve never goes down. The EC keeps the table across reboots and profile changes, and follows it only in the &lt;b&gt;Custom&lt;/b&gt; profile (on AC).</source>
@@ -37469,26 +37426,6 @@ sysfs limitleri önceki değerlerine döndürülsün mü?</numerusform>
     <message>
         <source>Fan %1</source>
         <translation>Fan %1</translation>
-    </message>
-    <message>
-        <source>Step</source>
-        <translation>Adım</translation>
-    </message>
-    <message>
-        <source>Fan %1 (sensor %2)</source>
-        <translation>Fan %1 (sensör %2)</translation>
-    </message>
-    <message>
-        <source>%1–%2 RPM</source>
-        <translation>%1–%2 dev/dk</translation>
-    </message>
-    <message>
-        <source>The firmware&apos;s RPM range for this fan (WMI fan limits): the EC table&apos;s lowest and highest level should stay inside it.</source>
-        <translation>Donanım yazılımının bu fan için hız aralığı (WMI fan sınırları): EC tablosunun en düşük ve en yüksek seviyesi bu aralıkta kalmalıdır.</translation>
-    </message>
-    <message>
-        <source>%1 RPM @ %2</source>
-        <translation>%1 dev/dk @ %2</translation>
     </message>
 </context>
     <context>
@@ -38147,14 +38084,6 @@ sysfs limitleri önceki değerlerine döndürülsün mü?</numerusform>
         <message>
             <source>All lights</source>
             <translation>Tüm ışıklar</translation>
-        </message>
-        <message>
-            <source>%1 / %2 bytes · %3 effect(s)%4</source>
-            <translation>%1 / %2 bayt · %3 efekt%4</translation>
-        </message>
-        <message>
-            <source> · not applied</source>
-            <translation> · uygulanmadı</translation>
         </message>
         <message>
             <source>&lt;td style='background:%1;padding:12px'&gt;&amp;nbsp;&lt;/td&gt;&lt;td&gt;Zone %2&lt;br&gt;%1&lt;/td&gt;</source>

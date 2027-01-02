@@ -13,9 +13,9 @@ checks = {
     'Health deep links select through the navigation tree': 'navigation_->setCurrentItem(item)' in health,
     'System tools keep original toolPages, without a second tree': 'toolNavigation_' not in health and 'toolPages_->addWidget(page)' in health,
     'Intel has two task workspaces': all(x in intel for x in ['Voltage, safety && startup','Limits && throttling','root->addWidget(work, 1)']) and 'Startup && daemon' not in intel,
-    'Firmware groups stand in equal wings, no duplicate': 'board = new limitui::LimitBoard(card);' in fw and 'pl->addWidget(box);' in fw and 'studioGrid' not in fw and 'rows_.append({a, slider, spin, apply, def, baselineNote})' in fw,
+    'Firmware groups stand in equal wings, no duplicate': 'board = new limitui::LimitBoard(card);' in fw and 'pl->addWidget(board, 1);' in fw and 'studioGrid' not in fw and 'rows_.append({a, slider, spin, apply, def, baselineNote})' in fw,
     'Unavailable WMI baseline replaces the controls in the existing row': all(t in fw for t in [
-        'g->addWidget(baselineNote, r, 1)', 'r.baselineNote->setVisible(!note.isEmpty())',
+        'cell->addWidget(baselineNote, 0, 0)', 'r.baselineNote->setVisible(!note.isEmpty())',
         'r.spin->setSpecialValueText(', 'r.slider->setVisible(note.isEmpty())',
         'connect(rescan_, &QPushButton::clicked, this, [this] { discardDrafts(); refreshOnEntry(); })']),
     'Firmware still locks non-Custom profile': 'refreshLockState()' in fw and 'setBusy(busy_)' in fw,

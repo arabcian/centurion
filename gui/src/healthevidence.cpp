@@ -133,7 +133,7 @@ HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
     focus_->hide();
     component_->hide();
     connect(component_, &QComboBox::currentIndexChanged, reports_, &QStackedWidget::setCurrentIndex);
-    if (deck_) connect(component_, &QComboBox::currentIndexChanged, this, [this] { syncDeck(); });
+    connect(component_, &QComboBox::currentIndexChanged, this, [this] { syncDeck(); });
     connect(nextFinding_, &QPushButton::clicked, this, [this] {
         for (int step = 1; step <= component_->count(); ++step) {
             const int i = (component_->currentIndex() + step) % component_->count();
@@ -231,11 +231,9 @@ void HealthEvidencePage::display(const QJsonObject &r) {
     if (first >= 0 && views_.at(component_->currentIndex())->report().verdict() < diag::Level::Review)
         component_->setCurrentIndex(first);
     layout()->setAlignment(Qt::Alignment());
-    component_->setVisible(!deck_);
     focus_->show();
     reports_->show();
     nextFinding_->setVisible(count > 1);
-    if (!deck_) return;
     int messages = 0, read = 0;
     bool attention = false;
     for (int i = 0; i < views_.size(); ++i) {

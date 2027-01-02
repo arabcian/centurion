@@ -139,14 +139,6 @@ QWidget *HealthTab::buildToolCatalog() {
     catalogLayout->setSpacing(7);
     // Keep search in a stable position while the directory itself scrolls. A complete tool can
     // still be opened in one click; browsing never launches commands or wakes the dGPU.
-    auto *directoryHeader = new QLabel(tr("System Tools"));
-    directoryHeader->setObjectName(QStringLiteral("healthDirectoryTitle"));
-    QFont directoryFont = directoryHeader->font();
-    directoryFont.setBold(true);
-    directoryFont.setPointSize(directoryFont.pointSize() + 4);
-    directoryHeader->setFont(directoryFont);
-    catalogLayout->addWidget(directoryHeader);
-    directoryHeader->setVisible(false);  // Studio: the line above every page names it
     auto *directoryHint = new QLabel(tr("Click a tool to open it, or a category to read what its tools do. Opening a tool may start a check."));
     directoryHint->setWordWrap(true);
     directoryHint->setProperty("role", "muted");

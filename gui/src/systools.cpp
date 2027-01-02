@@ -605,10 +605,7 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
     outer->setSpacing(2);
     auto *h = pageparts::wrapRow();
     outer->addLayout(h);
-    auto *label = new QLabel(tl("Quick actions:"));
-    label->setProperty("role", "muted");
-    h->addWidget(label);
-    label->hide(); h->insertStretch(0, 1);
+    h->addStretch(1);
     // The answer of the last action, in place of a dialog; before that, how long a change lasts.
     auto *status = new QLabel;
     status->setProperty("role", "muted");

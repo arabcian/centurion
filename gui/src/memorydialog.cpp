@@ -29,7 +29,7 @@ MemoryDialog::MemoryDialog(const QString &helper, QWidget *parent) : QDialog(par
     setWindowTitle(tr("Memory Timings"));
     setAttribute(Qt::WA_DeleteOnClose);
     setObjectName(QStringLiteral("memoryStudio"));
-    resize(QSize(900, 780));
+    resize(900, 780);
     auto *v = new QVBoxLayout(this);
     auto *intro = new QLabel(tr("<b>SPD</b>: the JEDEC timings each module is rated for (stored on the module, never "
                                 "changed by BIOS tuning). <b>Running</b>: what the memory controller actually uses now, read "
@@ -350,7 +350,7 @@ void MemoryDialog::openEditor() {
         dlg->setAttribute(Qt::WA_DeleteOnClose);
         dlg->setWindowTitle(tr("Edit Memory Timings"));
         const bool guarded = r.json.value("protected").toBool();
-        dlg->resize(QSize(860, 660));
+        dlg->resize(860, 660);
         auto *v = new QVBoxLayout(dlg);
         auto *warn = new QLabel(tr("<span style='color:%1'><b>Warning — memory overclocking.</b></span> These values are written to the BIOS "
             "setup variable and applied on the <b>next boot</b>. Unstable timings can prevent the machine from booting, "

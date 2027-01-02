@@ -657,7 +657,6 @@ static void overviewTest() {
         until([&] { return areaGrid->count() == 8 && usedColumns() == wideColumns && areaGrid->rowMinimumHeight(0) > 0; });
         host.hide();
     }
-    testOverviewHelper = {};
     testOverviewHelper = [](QJsonObject, userhelper::Callback) {};
     testOverviewGpu = [] { return false; };
     steadyTemperatureTest();

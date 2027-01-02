@@ -22,6 +22,6 @@ QString liveTip(const QString &key, bool available, const QString &current, cons
 QString runningCalibration(const calibrationjob::Status &job);
 struct CalibrationText { QString text, toolTip; };
 /// Without an active run. `st` and `flag`: the status files of a calibration at boot.
-CalibrationText calibrationText(const calibrationjob::Status &job, const QJsonObject &st, const QJsonObject &flag, bool studio);
+CalibrationText calibrationText(const calibrationjob::Status &job, const QJsonObject &st, const QJsonObject &flag);
 
 }  // namespace optimizetexts
