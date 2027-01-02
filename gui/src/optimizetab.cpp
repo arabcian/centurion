@@ -817,8 +817,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
         if (!setConfigFlag(QStringLiteral("field_log"), on)) return;
         showStatus(on ? tr("Frame times of the next A/B launches are recorded.") : tr("Frame-time recording off."), theme::OK, 6000);
     });
-    if (studio_) studio_->setFieldSwitches(fieldAb_, fieldLog);  // with the results of the game measurements
-    else ug->addWidget(fieldLog, 4, 2);
+    studio_->setFieldSwitches(fieldAb_, fieldLog);  // with the results of the game measurements
     detectLaunchers_ = new QCheckBox(QCoreApplication::translate("OptimizeTab", "Detect games started from Heroic and Bottles (no launch options needed)"));
     detectLaunchers_->setChecked(cfg.value("detect_launchers").toBool());
     detectLaunchers_->setToolTip(QCoreApplication::translate("OptimizeTab", "Heroic and Bottles have no pre/post hook like Lutris. With this on, Centurion notices their games itself\n"
@@ -1637,9 +1636,7 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
         || (r.key.startsWith(QStringLiteral("f2fs.")) && !label.isEmpty() && label != r.label);
     r.draftIdentity = identity;
     r.conflict = o.value("conflict").toString();
-    if (deviceLabel) {
-        if (!label.isEmpty() && label!=r.label) { r.label=label; }
-    }
+    if (!label.isEmpty()) r.label = label;
     if (targetChanged) {
         // A numbered device slot must not retain an edit for its predecessor.
         const QSignalBlocker blocker(r.include);
@@ -2795,7 +2792,7 @@ void OptimizeTab::refreshCalibrationStatus() {
     calLabel_->setToolTip({});
     if (job.valid && job.active) { calLabel_->setText(optimizetexts::runningCalibration(job)); return; }
     const auto text = optimizetexts::calibrationText(job, readJsonFile(QStringLiteral("/run/centurion/calibrate-status.json")),
-                                                     readJsonFile(QStringLiteral("/var/lib/centurion/calibrate-on-boot.json")), true);
+                                                     readJsonFile(QStringLiteral("/var/lib/centurion/calibrate-on-boot.json")));
     calLabel_->setToolTip(text.toolTip);
     QString t = text.text;
     if (const auto rest = unfinishedCalibration(job); rest.valid()) t += QLatin1Char(' ') + tr("An unfinished calibration with %1 min left can be resumed.").arg(rest.minutes);

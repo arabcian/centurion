@@ -51,20 +51,20 @@ static int tips() {
 
 static int calibration() {
     calibrationjob::Status job;
-    CHECK(calibrationText(job, {}, {}, true).text.startsWith("Measures what") && calibrationText(job, {}, {}, false).text.startsWith("Autotune:"));
-    CHECK(calibrationText(job, {}, json(R"({"sessions":3,"budget":20})"), true).text == QStringLiteral("calibration scheduled for the next boot (3 × 20 min)"));
-    CHECK(calibrationText(job, json(R"({"state":"running","session":2,"sessions":3})"), {}, true).text == "boot calibration: session 2 of 3 running");
-    CHECK(calibrationText(job, json(R"({"state":"incomplete","done":1,"sessions":3})"), {}, true).text == "boot calibration incomplete: 1 of 3 session(s)");
+    CHECK(calibrationText(job, {}, {}).text.startsWith("Measures what"));
+    CHECK(calibrationText(job, {}, json(R"({"sessions":3,"budget":20})")).text == QStringLiteral("calibration scheduled for the next boot (3 × 20 min)"));
+    CHECK(calibrationText(job, json(R"({"state":"running","session":2,"sessions":3})"), {}).text == "boot calibration: session 2 of 3 running");
+    CHECK(calibrationText(job, json(R"({"state":"incomplete","done":1,"sessions":3})"), {}).text == "boot calibration incomplete: 1 of 3 session(s)");
     job.valid = true; job.state = "done"; job.message = "a <b>"; job.detail = "why"; job.reapplied = 1; job.reapply = "Mine";
-    const auto done = calibrationText(job, {}, json(R"({"sessions":3,"budget":20})"), true);
+    const auto done = calibrationText(job, {}, json(R"({"sessions":3,"budget":20})"));
     CHECK(done.text == QStringLiteral("Calibration completed — recovery journals clear. “Mine” is active again."));
     CHECK(done.toolTip == "a &lt;b&gt;\nwhy<br>Another calibration is scheduled for the next boot.");
     // The boot run speaks first, except over a failure.
-    CHECK(calibrationText(job, json(R"({"state":"waiting","why":"idle"})"), {}, true).text == "boot calibration: idle");
+    CHECK(calibrationText(job, json(R"({"state":"waiting","why":"idle"})"), {}).text == "boot calibration: idle");
     job.state = "failed";
-    CHECK(calibrationText(job, json(R"({"state":"waiting","why":"idle"})"), {}, true).text == QStringLiteral("Calibration failed — see status details."));
+    CHECK(calibrationText(job, json(R"({"state":"waiting","why":"idle"})"), {}).text == QStringLiteral("Calibration failed — see status details."));
     job.verify = true; job.preset = "Mine"; job.state = "stopped";
-    CHECK(calibrationText(job, {}, {}, true).text == QStringLiteral("Verification stopped: Mine — recovery journals clear."));
+    CHECK(calibrationText(job, {}, {}).text == QStringLiteral("Verification stopped: Mine — recovery journals clear."));
 
     job = {}; job.valid = job.active = true; job.sessions = 3; job.phase = "io"; job.state = "running";
     CHECK(runningCalibration(job) == "Calibration: preparing session 1 of 3");
