@@ -99,7 +99,7 @@ Needs **Custom** profile for most limits.
 - **CPU and GPU temperature limits** — from the kernel where it has them, otherwise through Lenovo WMI if the BIOS lists a writable range. Range and default come from the BIOS.
 - **Temperature target** — where the CPU starts to throttle.
 - **Legion Pro 5 16IRX8 (82WK) with BIOS KWCN47WW or KWCN54WW** — also the CPU limit for CPU and GPU loaded together (*cross loading*) and the extra total power. Range and default come from the BIOS. The extra total power needs the full-power adapter. The CPU temperature limit is the same register as *TCC offset* in Optimizations and in Undervolt: set it in one place, the last write counts. Mapped from the BIOS and not tried on a laptop yet.
-- **GPU cTGP / Dynamic Boost** — GPU power and the boost ceiling / floor. Written over WMI (needs `acpi_call`). The values on offer are the ones the BIOS itself lists for the fitted GPU; a BIOS without such a list gets fixed limits. A scene that holds a value the BIOS does not list is refused with the list in the message: choose a listed value and save the scene again.
+- **GPU cTGP / Dynamic Boost** — GPU power and the boost ceiling / floor. Written over WMI (needs `acpi_call`). The values on offer are the ones the BIOS itself lists for the fitted GPU; a BIOS without such a list gets fixed limits. A scene that holds a value the BIOS does not list is refused with the list in the message: choose a listed value and save the scene again. On the Legion Pro 7 16AFR10H (BIOS SMCN19WW or SMCN20WW) every watt up to the highest listed value is accepted.
 - **CPU overclocking (firmware, next boot)** — PBO scalar, boost override, all-core CO stored in the BIOS. Asks for the password.
 
 ## 6. Undervolting

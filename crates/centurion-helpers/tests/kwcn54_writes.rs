@@ -414,7 +414,23 @@ fn gpu_limits_follow_the_firmware_list_on_every_model() {
             refused(&[json!({"ctgp": 80}), json!({"boost_up": 15})]);
         }),
         ("unread 16IRX8", &[("LAB_BIOS", "KWCN53WW")], || { refused(&[json!({"ctgp": 80})]); assert_eq!(EC.lock().unwrap().list_reads, 0); }),
-        ("16AFR10H", &PRO7, || { refused(&[json!({"ctgp": 83})]); assert!(apply(json!({"ctgp": 100}))); }),
+        // Its method takes every watt: the list only gives the maximum.
+        ("16AFR10H", &PRO7, || {
+            let status = &wmi::status(false)["values"];
+            assert_eq!([&status["ctgp"]["min"], &status["ctgp"]["max"], &status["boost_up"]["min"], &status["boost_up"]["max"]],
+                [&json!(5), &json!(115), &json!(1), &json!(25)], "{status}");
+            refused(&[json!({"ctgp": 4}), json!({"ctgp": 116}), json!({"boost_up": 0}), json!({"boost_up": 26}), json!({"ctgp": 99, "boost_up": 26})]);
+            assert!(wmi::check_power_attribute("gpu_nv_ctgp", 99).is_ok() && wmi::check_power_attribute("gpu_nv_ppab", 1).is_ok());
+            assert!(apply(json!({"ctgp": 99, "boost_up": 1})));
+            let mut writes = sent();
+            writes.sort_unstable();
+            assert_eq!(writes, [(BOOST, 1), (CTGP, 99)]);
+        }),
+        ("16AFR10H with a smaller Dynamic Boost", &[PRO7[0], PRO7[1], PRO7[2], ("LAB_GPU_MAX", "115")], || {
+            ec(|e| { e.small_gpu = true; e.boost = 15; e.ctgp = 75; });
+            refused(&[json!({"boost_up": 16}), json!({"ctgp": 101})]);
+            assert!(apply(json!({"boost_up": 14, "ctgp": 99})));
+        }),
         // No list: the fixed limits, as before.
         ("16AFR10H without the list", &[PRO7[0], PRO7[1], PRO7[2], ("LAB_NO_LIST", "1")], || {
             kernel_attribute("gpu_nv_ctgp", 80, 0, 0);

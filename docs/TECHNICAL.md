@@ -40,6 +40,9 @@ Implementation details, design decisions and the full tuning reference. For inst
   is subtracted instead. On a model whose ACPI tables were not read, the list
   also opens the write, unless CAPDATA00 or LENOVO_CAPABILITY_DATA_01 marks the
   limit as not writable. A 16IRX8 with an unread BIOS stays read-only.
+  On the 16AFR10H with a mapped BIOS (`machine::verified_firmware`) the list
+  only gives the maximum: its method takes every watt, from 5 W for cTGP and
+  1 W for Dynamic Boost.
   If WMAE returns zero or its original value is unavailable, the affected
   row shows the reason and can be checked again with **Rescan**. Writes
   require a usable live value for rollback. The reported default and NVIDIA's
