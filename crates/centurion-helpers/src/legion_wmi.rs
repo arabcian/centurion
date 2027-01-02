@@ -908,11 +908,15 @@ fn discrete_values() -> Option<&'static [(u32, i64)]> {
 /// list: the fixed limits apply to the GPU then, and PL1 tau is not written. Not boost_down on the 16IRX8: that BIOS sets
 /// EC0.G1PL back to 0 right after writing it. Elsewhere a GPU limit is only asked for while the dGPU is usable, as
 /// every other GPU call of a firmware whose tables were not read, and PL1 tau only without a kernel range.
+/// On the 16AFR10H (machine::verified_firmware) the GPU's list holds only Lenovo's own steps: the method takes every watt
+/// (a laptop reads back cTGP 99 and Dynamic Boost 1), so only the highest listed value counts there.
 fn allowed_values(f: &Feat) -> Option<Vec<i64>> {
     if !f.via_acpi { return None; }
     let asked = if crate::machine::kwcn_firmware() { f.key != "boost_down" }
         else { crate::machine::unread_firmware().is_none() && if is_gpu(f) { crate::dgpu_usable() } else { !kernel_ranged(f.attr) } };
-    allowed_in(asked.then(discrete_values)??, f.id)
+    let list = allowed_in(asked.then(discrete_values)??, f.id)?;
+    if is_gpu(f) && crate::machine::verified_firmware() { return Some((f.lo..=f.hi.min(*list.last()?)).collect()); }
+    Some(list)
 }
 
 /// LENOVO_CAPABILITY_DATA_01: the range of every limit per thermal mode, six u32 per instance: id (mode in the second
@@ -975,7 +979,10 @@ fn needs_full_adapter(f: &Feat) -> bool { own_limit(f.attr).is_some() && f.key =
 /// A value the firmware does not list is never sent, whatever range the kernel reports.
 fn refuse_unlisted(f: &Feat, value: i64, list: Option<&[i64]>) -> Result<(), String> {
     match list {
-        Some(list) if !list.contains(&value) => Err(format!("{}: the firmware accepts only {list:?} {}", f.key, f.unit)),
+        Some(list) if !list.contains(&value) => Err(match list {
+            [lo, .., hi] if hi - lo == list.len() as i64 - 1 => format!("{}: must be {lo}..{hi} {}", f.key, f.unit),
+            _ => format!("{}: the firmware accepts only {list:?} {}", f.key, f.unit),
+        }),
         _ => Ok(()),
     }
 }
