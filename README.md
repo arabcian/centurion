@@ -22,7 +22,7 @@ More than a Linux alternative to Legion Space or Vantage, Centurion brings hardw
 Native Qt 6 / C++ interface · Rust privileged helpers · OpenRC and systemd · English and Turkish · local data, no telemetry.
 
 > [!NOTE]
-> Development happens on the **dev** branch; **stable** follows with each release. Until 2027.1.1 these branches were called `experimental` and `main`. The package is still named `centurion-experimental`, and its version is year.month.build. It installs the same files as the earlier `centurion` package (0.9.x, last version [0.9.2](https://github.com/arabcian/centurion/tree/v0.9.2)), so one replaces the other; settings, Scenes and presets are shared.
+> Development happens on the **dev** branch; **stable** follows with each release. Until 2027.1.1 these branches were called `experimental` and `main`. The package is still named `centurion-experimental` (on Gentoo `centurion` for releases and `centurion-dev` for the dev branch), and its version is year.month.build. It installs the same files as the earlier `centurion` package (0.9.x, last version [0.9.2](https://github.com/arabcian/centurion/tree/v0.9.2)), so one replaces the other; settings, Scenes and presets are shared.
 
 > [!IMPORTANT]
 > Centurion's capabilities depend on your hardware, firmware, kernel and installed tools. **Read the [installation requirements](#requirements) before installing.** Missing dependencies can hide controls or leave entire features unavailable.
@@ -119,10 +119,12 @@ Repository packaging files are provided; their presence here does not imply publ
 
 ### Gentoo
 
-Copy [`packaging/gentoo/sys-power/centurion-experimental/`](packaging/gentoo/sys-power/centurion-experimental/) into your configured local Portage overlay. Select USE flags in [metadata.xml](packaging/gentoo/sys-power/centurion-experimental/metadata.xml) (especially `acpi-call`, `diagnostics`, `ryzen-smu`, `nvidia`, `netguard`, `nettools`, `sensors` and `backup` as appropriate).
+The [centurion overlay](https://github.com/arabcian/centurion-overlay) has the releases and the stable branch as `sys-power/centurion`, and the dev branch as `sys-power/centurion-dev`; its README has the setup.
+
+For the dev branch without that overlay, copy [`packaging/gentoo/sys-power/centurion-dev/`](packaging/gentoo/sys-power/centurion-dev/) into your configured local Portage overlay. If you copied it as `centurion-experimental` before, unmerge that one first. Select USE flags in [metadata.xml](packaging/gentoo/sys-power/centurion-dev/metadata.xml) (especially `acpi-call`, `diagnostics`, `ryzen-smu`, `nvidia`, `netguard`, `nettools`, `sensors` and `backup` as appropriate).
 
 ```sh
-sudo emerge --ask =sys-power/centurion-experimental-9999
+sudo emerge --ask =sys-power/centurion-dev-9999
 ```
 
 This live ebuild builds the dev branch from git, replaces `sys-power/centurion` and installs dependencies according to USE flags. It builds with GCC; `USE=clang` builds with clang and lld (pulled in as build dependencies). `lto` works with both, `pgo` needs `clang`. External tools not available in the main Gentoo repository can be installed separately.

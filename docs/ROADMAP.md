@@ -83,7 +83,7 @@ olmadığı için düğme *Device info…*'nun yanında).
   onu `source` eder; `DESTDIR` çıktısı öncekiyle birebir aynı). Paketler `POLKIT_RULESDIR` ile
   kuralı `/usr/share/polkit-1/rules.d`'ye koyar; `/etc/polkit-1/rules.d`'deki aynı adlı kopya onu
   geçersiz kılar (yerel güvenlik seviyesi). Paket varsayılanı seviye 3.
-- **AUR:** `packaging/arch/centurion-experimental-git` (kararlı `centurion` paketi main dalında). Servis
+- **AUR:** `packaging/arch/centurion-experimental-git` (dev dalından derlenir). Servis
   etkinleştirilmez, `.install` yalnızca bilgi verir; kaldırırken `tune-helper restore` çalışır.
   Yayından önce: `updpkgsums` ve `.SRCINFO`.
 - **COPR:** `packaging/fedora/centurion-experimental.spec`, `make-dist.sh` tarball'u (crate'ler vendored,
