@@ -211,7 +211,7 @@ RC-28 (kapalı çekirdek) 16 çekirdekli işlemcide görülmez, atlayın.
 | 4.8 | Ryzen | Tek çekirdeği −36 olan CO profilli sahneyi elle uygulayın, soruda **vazgeçin**. Soru gelmezse −36 yazılır ve makine kilitlenebilir: açık iş bırakmayın | Soru bir kez ve hiçbir şey yazılmadan gelir | |
 | 4.9 | Pil | Şarj aletini çıkarıp takın | Pil ve AC sahneleri uygulanır | |
 | 4.10 | RGB klavye | Ekran efektli sahne uygulayın, Wayland izin penceresini reddedin | Sonuç "kısmi", diğer adımlar sürer; günlükte aynı işlemde görünür (SC-39, SC-40) | |
-| 4.11 | NVIDIA, hibrit | dGPU uykudayken GPU eğrili sahne uygulayın; `idle 60` | Kart uyandırılmaz. 5 dakika içinde kendiliğinden uyanırsa eğri uygulanır (NV-45) | |
+| 4.11 | NVIDIA, hibrit | dGPU uykudayken GPU eğrili sahne uygulayın; `idle 60` | Kart uyandırılmaz. Ne zaman kendiliğinden uyanırsa eğri en geç 5 sn sonra uygulanır; o ana dek sahne "kısmi" olmaz (NV-45) | |
 | 4.12 | İkinci ekran | Sahne düzenleyicisi açıkken ekran takıp çıkarın | Hız listesi yenilenir, seçili değer korunur (SC-42) | |
 
 ## 5. Klavye ışığı

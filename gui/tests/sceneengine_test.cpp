@@ -408,17 +408,29 @@ void Scenario::gputrial() {
     }
 }
 
-/// D06-01: a GPU that sleeps does not hold back thermal control and rules
+/// A GPU that sleeps keeps the scene's curve pending, without an incomplete scene, until it is awake (D06-01: nor does
+/// the wait hold back thermal control and rules)
 void Scenario::gpusleep() {
-    put(root + "/gpu/power/runtime_status", "suspended\n");
+    const auto gpu = [](const char *status) { put(root + "/gpu/power/runtime_status", status); };
+    gpu("suspended\n");
     testNvidiaPci = root + "/gpu";
     scene("B", R"({"platform_profile":"performance","gpu_curve":{"profile":"UV"},"studio":{"adaptive":true}})");
     const auto pending = [&] { return state().value("gpu_pending").toString(); };
-    const auto look = [&](int n) { for (int i = 0; i < n; ++i) { e.gpuDefer_->stop(); e.gpuDeferredFire(); } };  // as its timer does
+    const auto look = [](SceneEngine &engine, int n) { for (int i = 0; i < n; ++i) { engine.gpuDefer_->stop(); engine.gpuDeferredFire(); } };  // as its timer does
+    const auto sent = [] { return requests("nvcurve-root-helper"); };
+    const auto written = [&](SceneEngine &engine) {  // the GPU wakes up by itself
+        gpu("active\n");
+        look(engine, 1);
+        QElapsedTimer t;
+        t.start();
+        while (engine.deferredInFlight_ && t.elapsed() < 15000) wait(50);
+        CHECK(!engine.deferredInFlight_ && !engine.gpuDefer_->isActive() && pending().isEmpty());
+        gpu("suspended\n");
+    };
     e.apply("B", "manual");
     idle(e);
     CHECK(e.operationActive() && !e.policyAllowed());  // the 20 s before the first look
-    look(1);
+    look(e, 1);
     CHECK(e.gpuDefer_->isActive() && !pending().isEmpty() && !e.operationActive() && e.policyAllowed());
     // A thermal step changes the power profile only: the curve still waits, now for the new apply.
     scenes::Scene delta;
@@ -430,16 +442,42 @@ void Scenario::gpusleep() {
     e.start(delta, before);
     idle(e);
     CHECK(profile() == "balanced" && e.transactionId_ != before && pending() == e.transactionId_ && e.gpuDefer_->isActive());
-    CHECK(step(e, "GPU curve") == "deferred_pending" && e.gpuDeferProfile_ == "UV" && e.policyAllowed());
-    look(60);
-    CHECK(!e.gpuDefer_->isActive() && pending().isEmpty() && step(e, "GPU curve") == "deferred_skipped");
-    CHECK(state().value("partial").toBool() && e.policyAllowed());
-    // A step that failed or was skipped still holds them back.
-    scene("B", R"({"platform_profile":"performance","gpu_curve":{"profile":"UV"},"studio":{"adaptive":true,"amd":"X"}})");
+    CHECK(step(e, "GPU curve") == "deferred_pending" && e.gpuDeferChoice_.name == "UV" && e.policyAllowed());
+    look(e, 200);
+    CHECK(e.gpuDefer_->isActive() && pending() == e.transactionId_ && step(e, "GPU curve") == "deferred_pending");
+    CHECK(!state().value("partial").toBool() && e.policyAllowed() && sent().isEmpty());
+    // An automatic scene's curve that waited does not interrupt the game that woke the GPU.
+    put(root + "/run/centurion/gamemode-start.lock", "");
+    QFile starting(root + "/run/centurion/gamemode-start.lock");
+    CHECK(starting.open(QIODevice::ReadWrite) && flock(starting.handle(), LOCK_EX | LOCK_NB) == 0);
+    gpu("active\n");
+    look(e, 3);
+    CHECK(e.gpuDefer_->isActive() && !pending().isEmpty() && sent().isEmpty());
+    starting.close();
+    written(e);
+    CHECK(step(e, "GPU curve") == "deferred_returned_unverified" && !state().value("partial").toBool());
+    CHECK(sent().size() == 1 && sent().last().value("op") == "apply_named_profile" && sent().last().value("name") == "UV");
+    // A reset waits the same way.
+    scene("R", R"({"platform_profile":"performance","gpu_curve":{"reset":true}})");
+    e.apply("R", "manual");
+    idle(e);
+    CHECK(step(e, "GPU curve") == "deferred_pending" && e.lastOutcome() == "deferred_pending" && !state().value("partial").toBool());
+    look(e, 1);
+    CHECK(!pending().isEmpty() && sent().size() == 1);
+    // The window is restarted meanwhile.
+    e.gpuDefer_->stop();
+    {
+        SceneEngine again(&window);
+        CHECK(again.gpuDefer_->isActive() && !again.operationActive());
+        written(again);
+    }
+    CHECK(sent().size() == 2 && sent().last().value("op") == "reset_gpu_curve" && !state().value("partial").toBool());
+    // A GPU that is awake but fails is still reported.
     e.apply("B", "manual");
     idle(e);
-    look(61);
-    CHECK(step(e, "GPU curve") == "deferred_skipped" && !e.operationActive() && !e.policyAllowed());
+    testNvidiaPci = QString();
+    look(e, 1);
+    CHECK(step(e, "GPU curve") == "deferred_skipped" && state().value("partial").toBool() && !e.policyAllowed());
 }
 
 /// SC-05

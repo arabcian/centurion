@@ -378,6 +378,7 @@ private:
     QString guardAttempt_;           // the login guard record this engine armed
     bool guardIsRule_ = false, guardWired_ = false;
     void gpuDeferredFire();
+    void resumeDeferredGpu();
     void recordDeferredGpu(const QString &id, const QString &scene, const QString &state, const QString &detail);
     void watchLiveEffect(const QString &id);
     void endLiveWatch(const QString &state, const QString &detail);
@@ -426,12 +427,14 @@ private:
     int verifyTriesLeft_ = 0;
     QTimer *verify_ = nullptr;  // re-checks the profile a few seconds after an automatic switch (the EC can override it late)
     // GPU curve profile of the scene being applied: written GPU_DEFER_MS after the scene, not as one of its steps.
-    QString deferGpu_;                                          // set by the running apply's GPU step
+    scenes::Choice deferGpu_;                                   // set by the running apply's GPU step (a reset only while the GPU sleeps)
     QString gpuDeferBlocker_;                                   // first unsafe prerequisite, not every partial component
-    QString gpuDeferProfile_, gpuDeferScene_;
+    scenes::Choice gpuDeferChoice_;
+    QString gpuDeferScene_;
     bool gpuDeferAuto_ = false;
     bool gpuDeferApprove_ = false;  // approveSteps_ of that apply
-    int gpuDeferBusyRetries_ = 0, gpuDeferTrialWaits_ = 0, gpuDeferSleepWaits_ = 0;
+    int gpuDeferBusyRetries_ = 0, gpuDeferTrialWaits_ = 0;
+    bool gpuDeferSleeping_ = false;  // the curve waits for the GPU to wake up, however long that takes
     qint64 gpuDeferSince_ = 0;  // TrialBar::nowMs() when the curve was put off
     QString gpuDeferTrigger_;  // trigger_ of the apply that left the GPU curve pending
     QTimer *gpuDefer_ = nullptr;
