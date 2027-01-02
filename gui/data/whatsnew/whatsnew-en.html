@@ -1,7 +1,7 @@
 <html>
 <body>
-<h2>What's new in Centurion Experimental 2027.1.0 (beta)</h2>
-<p>The ten days from 22 December 2026 to 1 January 2027: this version first, then the versions before it.</p>
+<h2>What's new in Centurion Experimental 2027.1.1 (beta)</h2>
+<p>The days from 22 December 2026 to 2 January 2027: this version first, then the versions before it.</p>
 
 <h3 class="important">Important: after this update</h3>
 <ul>
@@ -15,6 +15,39 @@ applies approved profiles only, and profiles saved earlier wait for that approva
 <li><b>Restart the computer</b> if you use the boot services or the network guard. Until then they run the old version.</li>
 <li><b>Look at what waits for approval.</b> Scenes, game launches and startup write only values <b>you</b> approved. If something waits, the box above
 says so; <b>Review and approve…</b> leads to the list.</li>
+</ul>
+
+<h3>2027.1.1: one interface, two drawings</h3>
+<ul>
+<li><b>The Classic interface is gone.</b> If you used it, you now have the interface with the navigation bar. Themes, scenes, presets and other settings stay.</li>
+<li><b>Home → Preferences → Drawing</b> chooses <i>Rich</i> (light, glass and animation) or <i>Plain</i> (the same pages in flat colours).</li>
+</ul>
+
+<h3>2027.1.1: steadier pages</h3>
+<ul>
+<li><b>The Firmware page no longer jumps.</b> Opening it and <b>Rescan</b> put the new values into the rows that are there, and notes such as "Not read yet" no longer change a row's height. The page also follows a scene or a changed power profile.</li>
+<li><b>Its sliders are larger:</b> each has a line of its own over the full width of its box.</li>
+<li>The CPU temperature in Overview no longer flickers, and the Health, GPU, Intel Undervolt and GPU Curve pages open without small jumps.</li>
+</ul>
+
+<h3>2027.1.1: scenes and games</h3>
+<ul>
+<li><b>A sleeping NVIDIA GPU no longer makes a scene incomplete.</b> In hybrid mode its curve waits and is applied within 5 seconds of the GPU waking up by itself.</li>
+<li><b>Intel:</b> with turbo off, restoring the maximum clock after a game is no longer reported as failed.</li>
+</ul>
+
+<h3>2027.1.1: power and temperature limits</h3>
+<ul>
+<li><b>cTGP, Dynamic Boost, PL1 tau and the temperature limits</b> take their values from your BIOS on every model that lists them, not only on the Legion Pro 5 16IRX8. Not yet tried on a laptop.</li>
+<li><b>cTGP and Dynamic Boost go in steps of 1 W,</b> up to the highest value your BIOS lists. Every write is read back, and undone if the firmware did not keep it. Dynamic Boost can go down to 0 W (off) where the BIOS has such a list; 0 W has not been tried on a laptop yet.</li>
+<li>Live verification after a scene also reads back the limits written over Lenovo WMI.</li>
+</ul>
+
+<h3>2027.1.1: locks, passwords and calibration</h3>
+<ul>
+<li><b>Trying a risky setting and keeping it needs the PIN.</b> Taking it back never does.</li>
+<li><b>Network Protection</b> asks for the password once in about five minutes instead of at every step.</li>
+<li><b>Calibration sessions</b> show how many runs are weak by the rules of today, beside the number from when they were recorded. Nothing has to be measured again.</li>
 </ul>
 
 <h3>2027.1.0: safety and locks</h3>

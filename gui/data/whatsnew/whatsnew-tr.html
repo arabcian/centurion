@@ -1,7 +1,7 @@
 <html>
 <body>
-<h2>Centurion Experimental 2027.1.0 (beta) sürümündeki yenilikler</h2>
-<p>22 Aralık 2026 – 1 Ocak 2027 arasındaki on günün gelişmeleri: önce bu sürüm, ardından önceki sürümler.</p>
+<h2>Centurion Experimental 2027.1.1 (beta) sürümündeki yenilikler</h2>
+<p>22 Aralık 2026 – 2 Ocak 2027 arasındaki günlerin gelişmeleri: önce bu sürüm, ardından önceki sürümler.</p>
 
 <h3 class="important">Önemli: bu güncellemeden sonra yapılması gerekenler</h3>
 <ul>
@@ -16,6 +16,39 @@ kullandığı "GAMING" profili için gereklidir. Kilitli pencere yalnızca onayl
 çalışır.</li>
 <li><b>Onay bekleyen ayarları gözden geçirin.</b> Sahneler, oyun başlatma ve açılış yalnızca onayladığınız değerleri yazar. Bekleyen ayar varsa
 yukarıdaki kutuda belirtilir; <b>Gözden geçir ve onayla…</b> listeyi açar.</li>
+</ul>
+
+<h3>2027.1.1: tek arayüz, iki çizim</h3>
+<ul>
+<li><b>Klasik arayüz kaldırıldı.</b> Onu kullanıyorsanız artık gezinme çubuklu arayüz açılır. Temalar, sahneler, ön ayarlar ve diğer ayarlar korunur.</li>
+<li><b>Home → Preferences → Drawing</b> bölümünden <i>Rich</i> (ışık, cam ve animasyon) veya <i>Plain</i> (aynı sayfalar, düz renkler) seçilir.</li>
+</ul>
+
+<h3>2027.1.1: zıplamayan sayfalar</h3>
+<ul>
+<li><b>Firmware sayfası artık zıplamaz.</b> Sayfayı açmak ve <b>Rescan</b>, yeni değerleri var olan satırlara yazar; "Not read yet" gibi notlar satırın boyunu değiştirmez. Sayfa, sahne veya güç profili değişikliğini de izler.</li>
+<li><b>Kaydırıcıları büyüdü:</b> her biri kutunun tüm genişliğinde, kendi satırında durur.</li>
+<li>Genel bakıştaki CPU sıcaklığı artık titremez; Sağlık, GPU, Intel Undervolt ve GPU eğrisi sayfaları küçük zıplamalar olmadan açılır.</li>
+</ul>
+
+<h3>2027.1.1: sahneler ve oyunlar</h3>
+<ul>
+<li><b>Uyuyan NVIDIA GPU artık sahneyi eksik bırakmaz.</b> Hibrit kipte eğri bekler ve GPU kendiliğinden uyandıktan sonra 5 saniye içinde uygulanır.</li>
+<li><b>Intel:</b> turbo kapalıyken, oyundan sonra en yüksek hızın geri yüklenmesi artık başarısız sayılmaz.</li>
+</ul>
+
+<h3>2027.1.1: güç ve sıcaklık sınırları</h3>
+<ul>
+<li><b>cTGP, Dynamic Boost, PL1 süresi ve sıcaklık sınırları</b>, değerlerini artık yalnızca Legion Pro 5 16IRX8'de değil, bunları listeleyen her modelde BIOS'tan alır. Dizüstünde henüz denenmemiştir.</li>
+<li><b>cTGP ve Dynamic Boost 1 W adımlarla ayarlanır,</b> BIOS'un listelediği en yüksek değere kadar. Her yazma geri okunur ve donanım yazılımı değeri tutmadıysa geri alınır. BIOS'ta böyle bir liste varsa Dynamic Boost 0 W'a (kapalı) inebilir; 0 W dizüstünde henüz denenmemiştir.</li>
+<li>Sahne sonrasındaki canlı doğrulama, Lenovo WMI ile yazılan sınırları da geri okur.</li>
+</ul>
+
+<h3>2027.1.1: kilit, parola ve kalibrasyon</h3>
+<ul>
+<li><b>Riskli bir ayarı denemek ve tutmak PIN gerektirir.</b> Geri almak hiçbir zaman gerektirmez.</li>
+<li><b>Ağ koruması</b> parolayı her adımda değil, yaklaşık beş dakikada bir sorar.</li>
+<li><b>Kalibrasyon oturumları</b>, kaydedildikleri andaki sayının yanında bugünkü kurallara göre kaç ölçümün zayıf olduğunu da gösterir. Yeniden ölçüm gerekmez.</li>
 </ul>
 
 <h3>2027.1.0: güvenlik ve kilit</h3>

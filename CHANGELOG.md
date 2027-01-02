@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [2027.1.1] - 2027-01-02
+
+Published as a beta.
+
+### Changed: branch names
+- **`main` is now `stable` and `experimental` is now `dev`.** Both start from this release: `dev` takes the changes, `stable` follows with each release. The 0.9.x line ends with
+  0.9.2. A clone made before needs the new name once: `git fetch --prune origin && git switch -C stable --track origin/stable`. Copies of the Gentoo ebuild and the Arch
+  `-git` recipe that name the old branch have to be replaced. The package name stays `centurion-experimental`.
+
 ### Changed: one interface, two drawings
 - **The Classic interface is gone.** Everybody has the interface with the navigation bar. Whoever had chosen Classic gets it with the rich drawing at the next start; themes, scenes, presets and the other settings stay.
 - **Home → Preferences → Drawing** chooses between *Rich* (the default: light, gradients, glass and animation) and *Plain* (the same pages in flat colours, with the earlier palettes). The choice is kept; Centurion offers to restart for it. `CENTURION_GRAPHICS=rich|plain` still overrides it for one run; `CENTURION_UI` has no meaning any more.

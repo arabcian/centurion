@@ -15,7 +15,7 @@ inherit cargo cmake flag-o-matic git-r3 linux-info llvm-r2 optfeature systemd to
 DESCRIPTION="Centurion with the new interface: power, firmware and CPU/GPU curve tuning"
 HOMEPAGE="https://github.com/arabcian/centurion"
 EGIT_REPO_URI="https://github.com/arabcian/centurion.git"
-EGIT_BRANCH="experimental"
+EGIT_BRANCH="dev"
 
 # OFL-1.1: the bundled heading fonts
 LICENSE="GPL-3+ OFL-1.1"

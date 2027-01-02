@@ -41,7 +41,7 @@
 #include <functional>
 
 static const QString DEFAULT_SCENE = QStringLiteral("Default");
-static const QString HANDBOOK_URL = QStringLiteral("https://github.com/arabcian/centurion/blob/experimental/docs/HANDBOOK.md");
+static const QString HANDBOOK_URL = QStringLiteral("https://github.com/arabcian/centurion/blob/stable/docs/HANDBOOK.md");
 
 static QSettings guiSettings() {
     return QSettings(guisettings::file(), QSettings::IniFormat);
