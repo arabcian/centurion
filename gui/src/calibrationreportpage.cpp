@@ -145,7 +145,9 @@ CalibrationReportPage::CalibrationReportPage(QWidget *parent,QString program,Tak
     interactions_=table({tr("Phase"),tr("Combination"),tr("Type"),tr("Mean"),tr("90% lower"),tr("90% upper")});layout->addWidget(interactions_,1);
 
     page(tabs,tr("Quality history"),layout);
-    quality_=table({tr("Session"),tr("Phase"),tr("Runs"),tr("Reference runs"),tr("Weak"),tr("Dropped"),tr("Refused"),tr("Ended early")});layout->addWidget(quality_,2);
+    quality_=table({tr("Session"),tr("Phase"),tr("Runs"),tr("Reference runs"),tr("Weak when recorded"),tr("Weak now"),tr("Dropped"),tr("Refused"),tr("Ended early")});layout->addWidget(quality_,2);
+    quality_->setObjectName("calibrationQualityTable");
+    for(int c:{4,5})quality_->horizontalHeaderItem(c)->setToolTip(tr("Weak when recorded: counted when the session ended, over all its runs. Weak now: by the rules of today, over the runs that are still in the file. Old runs leave it."));
     qualityDetail_=readOnly();layout->addWidget(qualityDetail_,1);
 
     page(tabs,tr("Baseline drift"),layout);
@@ -563,7 +565,10 @@ void CalibrationReportPage::displayReport(const QJsonObject &r){
         t->setRowCount(0);detail->clear();
         const auto records=data.value("records").toArray();
         for(const auto &v:records){
-            const auto o=v.toObject();QStringList cells;for(const auto &key:keys)cells<<value(o.value(key));append(t,cells);
+            const auto o=v.toObject();QStringList cells;for(const auto &key:keys)cells<<value(o.value(key));
+            if(const auto i=keys.indexOf("weak_now");i>=0&&o.contains("kept"))  // an older helper does not say it
+                cells[i]=o.value("kept").toInt()?tr("%1 of %2").arg(o.value("weak_now").toInt()).arg(o.value("kept").toInt()):QStringLiteral("—");
+            append(t,cells);
             QString record=compact(v);
             QStringList fields;for(auto it=o.begin();it!=o.end();++it)fields<<it.key()+QStringLiteral(": ")+words(it.value());
             record=fields.join(QLatin1Char('\n'));
@@ -572,7 +577,7 @@ void CalibrationReportPage::displayReport(const QJsonObject &r){
         // Every refill uses items' immutable detail data; no stale capture.
         detail->setPlainText(tr("Showing %1 of %2 recorded entries.").arg(records.size()).arg(value(data.value("total"))));
     };
-    fillHistory(quality_,qualityDetail_,r.value("quality").toObject(),{"sess","phase","runs","refs","weak","dropped","refused","ended_early"});
+    fillHistory(quality_,qualityDetail_,r.value("quality").toObject(),{"sess","phase","runs","refs","weak","weak_now","dropped","refused","ended_early"});
     baselineMetric_->clear();displayBaselines();
     if(r.value("verify").isObject()){
         displayVerifyHistory(r.value("verify").toObject());

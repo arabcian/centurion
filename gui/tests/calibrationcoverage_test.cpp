@@ -1,5 +1,6 @@
 #include "../src/calibrationcoverage.h"
 #include "../src/calibrationmath.h"
+#include <QFile>
 #include <cstdio>
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x); return 1; } } while (0)
 int main() {
@@ -27,6 +28,18 @@ int main() {
         CHECK(g.latest==200 && g.benchmarkVersions.contains(6) && g.unknownBenchmark==1);
     } else CHECK(g.rows==1);
     CHECK(calibrationcoverage::summarize({}).isEmpty());
+    // The same file is read by the helper's count (calibrate/report.rs).
+    QFile fixture(WEAK_NOW_FIXTURE);
+    CHECK(fixture.open(QIODevice::ReadOnly));
+    const auto sig=QJsonDocument::fromJson(fixture.readAll()).object();
+    const auto weak=calibrationcoverage::weakNow(sig);
+    const auto quality=sig.value("quality").toArray(), expected=sig.value("expected").toArray();
+    CHECK(!quality.isEmpty() && quality.size()==expected.size());
+    for (qsizetype i=0;i<quality.size();++i) {
+        const auto q=quality.at(i).toObject(), e=expected.at(i).toObject();
+        const auto w=weak.value({q.value("sess").toInteger(),q.value("phase").toString()});
+        CHECK(w.kept==e.value("kept").toInteger(-1) && w.now==e.value("weak_now").toInteger(-1));
+    }
     const auto prediction = calibrationmath::prediction(0.5,0.25,0.0);
     CHECK(prediction && prediction->error == -0.5 && prediction->z == -2 && prediction->withinTwoSigma);
     CHECK(!calibrationmath::prediction(0.5,0.0,0.0));

@@ -36,6 +36,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   keep their last value until the new one is in; values not applied yet are dropped, as before. "Not read yet", "Unavailable" and the other notes take the
   room of the slider, so a row has the same height with and without one. A note that does not fit is cut; its tooltip has all of it.
 - **The open Firmware page follows a scene or a changed power profile.** It read its values only when it was opened. Values not applied yet stay.
+- **Calibration sessions no longer look weaker than they count.** The session tables showed only how many runs were weak when the session ended, also after
+  later versions had given those runs their weight back. *Weak now* beside it counts by the rules of today, over the runs that are still in the file.
 - **Small jumps and flickers on other pages.** Every Health page was drawn about 40 pixels too low for a moment and then jumped up. The CPU temperature
   in System Overview changed to "unavailable" and back every two seconds. On the dGPU page the list moved down when the usage record arrived, at every
   visit. Intel Undervolt and GPU Curve greyed their controls out for the short read at every visit; now only a read that takes over a second does. The

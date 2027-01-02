@@ -57,4 +57,36 @@ inline QList<Group> summarize(const QJsonArray &rows) {
     }
     return groups.values();
 }
+/// How many of the runs of a session and phase that are still in the file count less by the rules of today.
+struct Weak { qsizetype kept = 0, now = 0; };
+/// By (session, phase name). The same rules as `Calibration::run_weight` in calib.rs: on AC the display
+/// costs a run nothing, and neither does a full power budget that is kept with the row. Both are checked
+/// against crates/centurion-helpers/tests/fixtures/weak-now.json.
+inline QMap<QPair<qint64, QString>, Weak> weakNow(const QJsonObject &sig) {
+    QMap<QPair<qint64, QString>, Weak> out;
+    const auto causes = sig.value("row_why").toObject();
+    const QString legacySource = sig.value("on_battery").toBool() ? "battery" : "rapl";
+    for (const auto &v : sig.value("rows").toArray()) {
+        const auto row = v.toObject();
+        if (row.value("fd").toBool()) continue;
+        const auto session = row.value("s").toInteger();
+        const int phase = row.value("ph").toInt(1);
+        const auto why = causes.constFind(QStringLiteral("%1.%2").arg(session).arg(row.value("t").toInteger()));
+        const auto factor = [&](const char *cause) {
+            const double f = why == causes.constEnd() ? 1 : why->toObject().value(QLatin1String(cause)).toDouble(1);
+            return f > 0 && f < 1 ? f : 1;
+        };
+        double w = row.value("w").toDouble(1);
+        if (row.value("ps").toString(legacySource) == "rapl") {
+            // From before the causes were kept: no other rule ever gave exactly 0.2.
+            if (why != causes.constEnd()) w /= factor("display");
+            else if (std::abs(w - 0.2) < 1e-9) w = 1;
+        }
+        if (row.value("budget").isDouble()) w /= factor("power-budget");
+        auto &weak = out[{session, phase == 0 ? "idle" : phase == 2 ? "io" : phase == 3 ? "dev" : "load"}];
+        ++weak.kept;
+        if (w < 0.999) ++weak.now;
+    }
+    return out;
+}
 } // namespace calibrationcoverage

@@ -43,7 +43,7 @@ int main(int argc,char **argv){
         QJsonObject{{"t",0},{"sess",3},{"phase","idle"},{"m",QJsonObject{{"wake_p99",QJsonArray{99.0,1.0}}}}},
         QJsonObject{{"t",1767400000},{"sess",4},{"phase","load"},{"m",QJsonObject{{"pkg_w",QJsonArray{25.0,1.0}}}}}};
     const QJsonArray quality{
-        QJsonObject{{"t",1767200000},{"sess",1},{"phase","idle"},{"noise",QJsonArray{0.012,QJsonValue(),0.03,QJsonValue()}}},
+        QJsonObject{{"t",1767200000},{"sess",1},{"phase","idle"},{"runs",49},{"weak",40},{"weak_now",1},{"kept",28},{"noise",QJsonArray{0.012,QJsonValue(),0.03,QJsonValue()}}},
         QJsonObject{{"t",1767300000},{"sess",2},{"phase","idle"},{"noise",QJsonArray{0.02}},{"baseline_shift",QJsonArray{QJsonObject{{"rel",0.1}}}}}};
     CHECK((calibrationreport::baselineMetrics(baselines,"idle")==QStringList{"idle_w","wake_p99"}));
     const auto series=calibrationreport::baselineSeries(baselines,"idle","wake_p99");
@@ -71,6 +71,9 @@ int main(int argc,char **argv){
     CHECK(until([&]{return models->rowCount()==1;}));
     CHECK(rows->rowCount()==16);CHECK(models->item(0,5)->text()=="0.4");
     CHECK(models->item(0,6)->text()=="80%");
+    auto *sessions=page->findChild<QTableWidget*>("calibrationQualityTable");
+    CHECK(sessions&&sessions->rowCount()==2&&sessions->item(0,4)->text()=="40"&&sessions->item(0,5)->text()=="1 of 28");
+    CHECK(sessions->item(1,5)->text()=="Unknown"); // from a helper that does not say it
     auto *drift=page->findChild<QTableWidget*>("calibrationBaselineTable");
     auto *metric=page->findChild<QComboBox*>("calibrationBaselineMetric");
     auto *driftPhase=page->findChild<QComboBox*>("calibrationBaselinePhase");

@@ -18164,7 +18164,10 @@ These changes can cost stability, heat or idle power:
         <message><source>Staged in editor</source><translation>Editörde taslağa aktarıldı</translation></message>
             <message><source>Runs</source><translation>Denemeler</translation></message>
         <message><source>Reference runs</source><translation>Referans denemeleri</translation></message>
-        <message><source>Weak measurements</source><translation>Zayıf ölçümler</translation></message>
+        <message><source>Weak when recorded</source><translation>Kaydedildiğinde zayıf</translation></message>
+        <message><source>Weak now</source><translation>Şu an zayıf</translation></message>
+        <message><source>%1 of %2</source><translation>%1 / %2</translation></message>
+        <message><source>Weak when recorded: counted when the session ended, over all its runs. Weak now: by the rules of today, over the runs that are still in the file. Old runs leave it.</source><translation>Kaydedildiğinde zayıf: oturum biterken, bütün denemeleri üzerinden sayıldı. Şu an zayıf: bugünkü kurallarla, dosyada hâlâ duran denemeler üzerinden sayılır. Eski denemeler dosyadan çıkar.</translation></message>
         <message><source>Dropped measurements</source><translation>Atılan ölçümler</translation></message>
         <message><source>Refused measurements</source><translation>Reddedilen ölçümler</translation></message>
         <message><source>Ended early</source><translation>Erken sonlandı</translation></message>
@@ -51226,7 +51229,10 @@ Her ayar için bir satır: deneyeceği değerler ve bunun süresi. Planı okumak
         <message><source>Value</source><translation>Değer</translation></message>
         <message><source>Values</source><translation>Değerler</translation></message>
         <message><source>Verify history</source><translation>Doğrulama geçmişi</translation></message>
-        <message><source>Weak</source><translation>Zayıf</translation></message>
+        <message><source>Weak when recorded</source><translation>Kaydedildiğinde zayıf</translation></message>
+        <message><source>Weak now</source><translation>Şu an zayıf</translation></message>
+        <message><source>%1 of %2</source><translation>%1 / %2</translation></message>
+        <message><source>Weak when recorded: counted when the session ended, over all its runs. Weak now: by the rules of today, over the runs that are still in the file. Old runs leave it.</source><translation>Kaydedildiğinde zayıf: oturum biterken, bütün denemeleri üzerinden sayıldı. Şu an zayıf: bugünkü kurallarla, dosyada hâlâ duran denemeler üzerinden sayılır. Eski denemeler dosyadan çıkar.</translation></message>
         <message><source>Weighted historical effects (without posterior intervals): %1</source><translation>Ağırlıklı geçmiş etkiler (posterior aralık yok): %1</translation></message>
         <message><source>Yes</source><translation>Evet</translation></message>
         <message><source>Left out</source><translation>Dışarıda kalanlar</translation></message>
