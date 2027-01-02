@@ -736,7 +736,8 @@ static void alignRows(const QList<limitui::LimitRow *> &lines) {
         const auto &p = line->parts();
         p.name->layout()->invalidate();
         name = std::max(name, p.name->sizeHint().width());
-        if (p.value) value = std::max(value, p.value->sizeHint().width());
+        // The widest value with its unit, and the arrows: the size hint may still be that of another font.
+        if (p.value) value = std::max({value, p.value->sizeHint().width(), p.value->fontMetrics().horizontalAdvance(QStringLiteral("000 °C")) + 50});
         keys = std::max(keys, p.keys->sizeHint().width());
         if (p.delta) delta = std::max(delta, p.delta->fontMetrics().horizontalAdvance(QStringLiteral("+000 °C")));
     }

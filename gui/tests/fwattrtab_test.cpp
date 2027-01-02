@@ -2,6 +2,7 @@
 // (centurion-hometab-test --firmware NAME). Nothing here reaches real hardware. Built with -fno-access-control.
 // The test binary is its own pkexec: started with a helper path it plays the helper.
 #include "../src/fwattrtab.h"
+#include "../src/limitrow.h"
 #include "../src/mainwindow.h"
 #include "../src/platformprofile.h"
 #include "../src/privileged.h"
@@ -507,9 +508,10 @@ static void steady(FwattrTab &f) {
         CHECK(moved.isEmpty() && bar->value() == 20);
         rows.seen.clear();
     };
-    for (const int width : {1200, 700}) {  // the rail beside the name, and on a line of its own
+    for (const int width : {1200, 700}) {  // with and without the difference to the factory value
         f.resize(width, 420);
         settle();
+        for (const auto &r : std::as_const(f.rows_)) CHECK(!r.slider || r.slider->width() >= r.line->width() - 30);  // the rail has the whole row
         bar->setValue(20);
         rows.watch(*f.tabs_);
         put(root + "/deaf", "1");

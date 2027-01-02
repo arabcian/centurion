@@ -35,6 +35,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Rescan on the Firmware page no longer makes it jump.** It still deleted all rows and showed "Not read yet" in the ones read through acpi_call. Now they
   keep their last value until the new one is in; values not applied yet are dropped, as before. "Not read yet", "Unavailable" and the other notes take the
   room of the slider, so a row has the same height with and without one. A note that does not fit is cut; its tooltip has all of it.
+- **Larger sliders on the Firmware page.** Each slider has a line of its own over the full width of its box, under the name, the value and the keys, and its
+  rail and knob are thicker. In a wide window it used to share one line with all of them and got about a fifth of the box.
 - **The open Firmware page follows a scene or a changed power profile.** It read its values only when it was opened. Values not applied yet stay.
 - **Calibration sessions no longer look weaker than they count.** The session tables showed only how many runs were weak when the session ended, also after
   later versions had given those runs their weight back. *Weak now* beside it counts by the rules of today, over the runs that are still in the file.

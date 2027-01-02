@@ -1297,7 +1297,9 @@ QFrame#limitRow QPushButton#limitApply:hover { color: @FG; }
 QFrame#limitRow QPushButton#limitApply:disabled { color: @MUTED; }
 QFrame#limitRow[dirty="true"] QPushButton#limitApply:enabled { background: @ACCENT_TINT; color: @FG; font-weight: 600; border-color: @ACCENT; }
 QFrame#limitRow[dirty="true"] QPushButton#limitApply:enabled:hover { background: @ACCENT_LINE; }
-QSlider#limitRail::sub-page:horizontal { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 @CPU_DEEP, stop:1 @ACCENT); }
+QSlider#limitRail::groove:horizontal { height: 12px; border-radius: 6px; }
+QSlider#limitRail::handle:horizontal { border-width: 4px; width: 14px; height: 14px; margin: -5px 0; border-radius: 11px; }
+QSlider#limitRail::sub-page:horizontal { border-radius: 6px; background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 @CPU_DEEP, stop:1 @ACCENT); }
 QSlider#limitRail[domain="gpu"]::sub-page:horizontal { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 @GPU_DEEP, stop:1 @PURPLE); }
 QSlider#limitRail[domain="gpu"]::handle:horizontal { border-color: @PURPLE; }
 QSlider#limitRail::sub-page:horizontal:disabled, QSlider#limitRail[domain="gpu"]::sub-page:horizontal:disabled { background: @BORDER; }
