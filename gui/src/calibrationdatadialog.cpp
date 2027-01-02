@@ -355,18 +355,24 @@ static QWidget *gamesPage(const QJsonObject &sig) {
 
 static QWidget *qualityPage(const QJsonObject &sig) {
     auto *page=new QWidget; auto *qualityLayout=new QVBoxLayout(page);
-    auto *qualityTable=new QTableWidget(0,8);
-    qualityTable->setHorizontalHeaderLabels({tr("Session"),tr("Phase ID"),tr("Runs"),tr("Reference runs"),tr("Weak measurements"),tr("Dropped measurements"),tr("Refused measurements"),tr("Ended early")});
+    auto *qualityTable=new QTableWidget(0,9);
+    qualityTable->setHorizontalHeaderLabels({tr("Session"),tr("Phase ID"),tr("Runs"),tr("Reference runs"),tr("Weak when recorded"),tr("Weak now"),tr("Dropped measurements"),tr("Refused measurements"),tr("Ended early")});
     qualityTable->setEditTriggers(QAbstractItemView::NoEditTriggers); qualityTable->setSelectionBehavior(QAbstractItemView::SelectRows); qualityTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    for(int c:{4,5}) qualityTable->horizontalHeaderItem(c)->setToolTip(tr("Weak when recorded: counted when the session ended, over all its runs. Weak now: by the rules of today, over the runs that are still in the file. Old runs leave it."));
     qualityLayout->addWidget(qualityTable,1);
     auto *qualityDetails=new QPlainTextEdit; qualityDetails->setReadOnly(true); qualityLayout->addWidget(qualityDetails,1);
     const auto quality=sig.value("quality").toArray();
+    const auto weakNow=calibrationcoverage::weakNow(sig);
     for(qsizetype i=std::max(qsizetype(0),quality.size()-1000);i<quality.size();++i) {
         const auto record=quality.at(i).toObject(); const int r=qualityTable->rowCount(); qualityTable->insertRow(r); int c=0;
         for(const char *key:{"sess","phase","runs","refs","weak","dropped","refused","ended_early"}) {
             auto *item=new QTableWidgetItem(profilediff::display(record.value(QLatin1String(key))));
             if(c==0) item->setData(Qt::UserRole,qlonglong(i));
             qualityTable->setItem(r,c++,item);
+            if(QLatin1String(key)==QLatin1String("weak")) {
+                const auto weak=weakNow.value({record.value("sess").toInteger(),record.value("phase").toString()});
+                qualityTable->setItem(r,c++,new QTableWidgetItem(weak.kept?tr("%1 of %2").arg(weak.now).arg(weak.kept):QStringLiteral("—")));
+            }
         }
     }
     QObject::connect(qualityTable,&QTableWidget::itemSelectionChanged,page,[qualityTable,qualityDetails,quality]{

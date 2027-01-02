@@ -857,6 +857,8 @@ if(CENTURION_BUILD_TESTS)
         centurion_add_test(centurion-${test}-test TEST ${test} LIBS Qt6::Core
             SOURCES tests/${test}_test.cpp)
     endforeach()
+    target_compile_definitions(centurion-calibrationcoverage-test PRIVATE
+        WEAK_NOW_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/../crates/centurion-helpers/tests/fixtures/weak-now.json")
     centurion_add_test(centurion-sceneevents-test TEST sceneevents LIBS Qt6::Core
         SOURCES tests/sceneevents_test.cpp src/sceneevents.cpp src/sceneevents.h src/diagsources.cpp)
     centurion_add_test(centurion-optimizetexts-test TEST optimizetexts LIBS Qt6::Widgets

@@ -56,6 +56,18 @@ fn recent(records: &[Value], keys: &[&str]) -> Value {
     json!({"total":records.len(),"records":rows})
 }
 
+/// The recorded sessions. `weak` is the count of a session's end and stays. `weak_now` counts by the rules of
+/// today (`Calibration::run_weight`), and only the `kept` runs: the oldest ones leave the log.
+fn quality_history(c: &Calibration) -> Value {
+    let mut out = recent(&c.quality,&["t","sess","phase","bv","feature_flags","fast_runs","local_sensitivity","strategy","runs","refs","noise","weak","dropped","refused","ended_early","parasites","baseline_shift","preflight_retries","preflight_skips","restore_s","overrun_s"]);
+    for q in out["records"].as_array_mut().into_iter().flatten() {
+        let kept: Vec<_> = c.rows.iter().filter(|r| !r.field && q["sess"] == json!(r.sess) && q["phase"] == r.phase.name()).collect();
+        q["weak_now"] = json!(kept.iter().filter(|r| c.run_weight(r) < 0.999).count());
+        q["kept"] = json!(kept.len());
+    }
+    out
+}
+
 fn phase_report(c: &Calibration, ph: Phase) -> Value {
     let rows: Vec<_> = c
         .rows
@@ -163,7 +175,7 @@ pub(super) fn show_data(c: &Calibration, status: &str, reason: Option<&str>) -> 
            "migrated":c.migrated,"masked_battery_power_rows":c.masked_battery_power_rows,
            "phases":Phase::ALL.map(|ph|phase_report(c,ph)), "unsafe_sets":c.unsafe_sets,"soft_unsafe":c.soft_unsafe,
            "environment":{"sessions":c.sess_env.len(),"environments":c.envs.len(),"spread":c.env_spread().iter().map(|(w,n)|json!({"weight":w,"rows":n})).collect::<Vec<_>>()},
-           "quality":recent(&c.quality,&["t","sess","phase","bv","feature_flags","fast_runs","local_sensitivity","strategy","runs","refs","noise","weak","dropped","refused","ended_early","parasites","baseline_shift","preflight_retries","preflight_skips","restore_s","overrun_s"]),
+           "quality":quality_history(c),
            "baselines":recent(&c.baselines,&["t","sess","phase","cx","src","bv","m"]),
            "verify":verify_history(c),
            "predcheck":recent(&c.predcheck,&["t","sess","src","phase","goal","mu","sd","obs"]),
@@ -304,6 +316,18 @@ mod tests {
         assert!(interval(f64::NAN, 1.0).is_null());
         assert!(interval(0.0, -1.0).is_null());
         assert_eq!(finite(f64::NAN), None);
+    }
+    /// The same file is read by the window's own count (gui/tests/calibrationcoverage_test.cpp).
+    #[test]
+    fn a_session_says_how_many_of_its_kept_runs_are_weak_now() {
+        let v: Value = serde_json::from_str(include_str!("../../../tests/fixtures/weak-now.json")).unwrap();
+        let r = show_data(&Calibration::from_json(&v), "current", None);
+        let records = r["quality"]["records"].as_array().unwrap();
+        let expected = v["expected"].as_array().unwrap();
+        assert_eq!(records.len(), expected.len());
+        for ((q, e), stored) in records.iter().zip(expected).zip(v["quality"].as_array().unwrap()) {
+            assert_eq!((&q["kept"], &q["weak_now"], &q["weak"]), (&e["kept"], &e["weak_now"], &stored["weak"]), "{q}");
+        }
     }
     #[test]
     fn bounded_history_and_list_contract() {
