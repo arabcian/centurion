@@ -227,6 +227,84 @@ static void steadyTemperatureTest() {
     sysinfo::testReader = {};
 }
 
+// The same line, with each late answer on its own: no timing, the test moves the clock and the page's tick.
+static void lateTemperatureTest() {
+    // Drawing uses the same pool: one thread for it while a reading is held.
+    auto *pool = QThreadPool::globalInstance();
+    const int threads = pool->maxThreadCount();
+    pool->setMaxThreadCount(threads + 1);
+    const auto start = sysinfo::testClock;
+    enum Answer { Good, Late, Missing };
+    std::atomic<Answer> answer{Good};
+    std::atomic<bool> held{};
+    std::atomic<qint64> now{start.count()};
+    QSemaphore release;
+    sysinfo::testReader = [&](sysinfo::PresentationMetric metric) {
+        sysinfo::PresentationReading r;
+        if (metric != sysinfo::PresentationMetric::CpuTemp) return r;
+        if (held) CHECK(release.tryAcquire(1, 20000));
+        if (answer == Missing) return r;
+        r.quality = telemetry::Quality::Fresh;
+        r.ttl = telemetry::Tick(1500);
+        r.captured = telemetry::Tick(now.load()) - (answer == Late ? r.ttl : telemetry::Tick(0));
+        r.values["cpu_temp_c"] = 65;
+        return r;
+    };
+    OverviewPage page;
+    page.show();
+    QTimer *tick = nullptr;
+    for (auto *t : page.findChildren<QTimer *>()) if (t->isActive() && t->interval() == 1000) tick = t;
+    CHECK(tick);
+    tick->stop();
+    const auto ask = [&](int later) {
+        now += later;
+        sysinfo::testClock = telemetry::Tick(now.load());
+        CHECK(QMetaObject::invokeMethod(tick, "timeout"));
+        if (!held) pool->waitForDone();
+        QApplication::processEvents();
+    };
+    const auto says = [&](const char *what) {
+        for (const auto *l : page.findChildren<QLabel *>()) if (l->text() == QLatin1String("Current CPU temperature: ") + QString::fromUtf8(what)) return true;
+        return false;
+    };
+    const char *good = "65.0 °C", *none = "unavailable";
+    ask(0);
+    CHECK(says(good));
+    // It ran out while the next one is on its way.
+    held = true;
+    ask(1400);
+    ask(200);
+    CHECK(says(good));
+    // That one never comes: the old number does not stay.
+    ask(1400);
+    CHECK(says(none));
+    held = false;
+    release.release();
+    pool->waitForDone();
+    QApplication::processEvents();
+    ask(0);
+    CHECK(says(good));
+    // It ran out on the way here, once; then every time.
+    answer = Late;
+    ask(1600);
+    CHECK(says(good));
+    ask(1400);
+    CHECK(says(none));
+    // The sensor is gone: said as soon as the last reading ran out.
+    answer = Good;
+    ask(0);
+    CHECK(says(good));
+    answer = Missing;
+    ask(1000);
+    CHECK(says(good));
+    ask(600);
+    CHECK(says(none));
+    page.hide();
+    QApplication::processEvents();
+    sysinfo::testReader = {};
+    pool->setMaxThreadCount(threads);
+}
+
 static void overviewTest() {
     QTemporaryDir root;
     CHECK(root.isValid() && qputenv("XDG_CONFIG_HOME", root.path().toUtf8()));
@@ -583,6 +661,7 @@ static void overviewTest() {
     testOverviewHelper = [](QJsonObject, userhelper::Callback) {};
     testOverviewGpu = [] { return false; };
     steadyTemperatureTest();
+    lateTemperatureTest();
     testOverviewHelper = {};
     testOverviewGpu = {};
 }

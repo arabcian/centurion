@@ -303,14 +303,16 @@ void OverviewPage::watchTemperature() {
 }
 
 /// The reading is shared with the other pages and can be over a second old when it arrives. So one that runs out asks for the
-/// next: "unavailable" stands only for a sensor that does not answer, not for the gap until the next tick.
+/// next, and its number stays for one more lifetime while the answer is under way or came too late: "unavailable" stands only
+/// for a sensor that does not answer, not for the gap in between.
 void OverviewPage::readTemperature() {
-    const auto missing = [this] {
+    const auto missing = [this](bool late) {
         if (lastCpuReading_ && lastCpuReading_->fresh()) return;
+        if (late && lastCpuReading_ && sysinfo::presentationClock() - lastCpuReading_->captured < 2 * lastCpuReading_->ttl) return;
         lastCpuReading_.reset();
         sensorStatus_->setText(tr("Current CPU temperature: unavailable"));
     };
-    if (sensorPending_) return missing();
+    if (sensorPending_) return missing(true);
     sensorPending_ = true;
     using M = sysinfo::PresentationMetric;
     TelemetryService::instance().request({M::CpuTemp}, sensorContext_.get(), [this, missing](TelemetryService::Results results) {
@@ -318,7 +320,8 @@ void OverviewPage::readTemperature() {
         if (!isVisible()) return;
         const auto r = results.value(int(M::CpuTemp));
         const auto value = r.freshCpuTempC();
-        if (!value) return missing();
+        using Q = telemetry::Quality;
+        if (!value) return missing(r.quality == Q::Pending || r.quality == Q::Expired || (r.quality == Q::Fresh && !r.fresh()));
         lastCpuReading_ = r;
         sensorStatus_->setText(tr("Current CPU temperature: %1 °C").arg(value.value(), 0, 'f', 1));
         const auto left = r.captured + r.ttl - sysinfo::presentationClock();
