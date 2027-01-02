@@ -350,12 +350,7 @@ QWidget *HealthTab::buildRail() {
     rail->setMinimumWidth(200);
     rail->setMaximumWidth(300);
     auto *railLayout = new QVBoxLayout(rail);
-    railLayout->setContentsMargins(6, 7, 5, 6);
     railLayout->setContentsMargins(11, 12, 11, 12);
-    auto *railTitle = new QLabel(tr("HEALTH CENTER"));
-    theme::setLiveSheet(railTitle, [] { return QStringLiteral("color:%1;font-weight:700;letter-spacing:1px;padding:5px").arg(theme::FG_DIM); });
-    railLayout->addWidget(railTitle);
-    railTitle->setVisible(false);  // Studio: the top bar already names the page
     // Back / forward through the pages and tools opened in this session (also Alt+Left / Alt+Right).
     auto *searchRow = new QHBoxLayout;
     searchRow->setSpacing(2);
@@ -437,13 +432,12 @@ QTreeWidgetItem *HealthTab::addGroup(const QString &label, const QString &id) {
     // Which groups the user folded is kept; a search or an opened page unfolds a group only for now.
     const QStringList folded = guiSettings().value(QStringLiteral("health/nav_folded"), QStringList{QStringLiteral("advanced")}).toStringList();
     // Locale-aware: Turkish "Gelişmiş" is "GELİŞMİŞ", not QString::toUpper's "GELIŞMIŞ".
-    const QString heading = label;
-    auto *group = new QTreeWidgetItem(navigation_, {heading});
+    auto *group = new QTreeWidgetItem(navigation_, {label});
     group->setFlags(group->flags() & ~Qt::ItemIsSelectable);
     QFont font = group->font(0);
     font.setBold(true);
     group->setFont(0, font);
-    group->setData(0, Qt::UserRole + 1, heading);
+    group->setData(0, Qt::UserRole + 1, label);
     group->setData(0, GROUP_ID, id);
     group->setExpanded(!folded.contains(id));
     syncHeading(group);

@@ -468,10 +468,11 @@ struct Unrest : QObject {
 
 // A scene rewrites the limits while the page is open: the new values come in, and nothing else on the page changes.
 static void steady(FwattrTab &f) {
+    const auto settle = [] { for (int i = 0; i < 20; ++i) { QCoreApplication::processEvents(); ::usleep(2000); } };
     f.resize(1200, 420);  // lower than its rows, so that there is something to scroll
     f.show();
     idle(f);
-    for (int i = 0; i < 20; ++i) { QCoreApplication::processEvents(); ::usleep(2000); }
+    settle();
     auto *bar = qobject_cast<QScrollArea *>(f.tabs_->currentWidget())->verticalScrollBar();
     CHECK(bar->maximum() > 20);
     bar->setValue(20);
@@ -480,7 +481,6 @@ static void steady(FwattrTab &f) {
     row(f, "ppt_pl1_spl").spin->setFocus();
     const QPointer<QWidget> typing = QApplication::focusWidget();
     CHECK(typing);
-    const auto settle = [] { for (int i = 0; i < 20; ++i) { QCoreApplication::processEvents(); ::usleep(2000); } };
     settle();
     Unrest unrest;
     unrest.watch(f);
@@ -489,7 +489,7 @@ static void steady(FwattrTab &f) {
     put("ec.json", QJsonObject{{"ctgp", 100}, {"boost_up", 15}, {"boost_down", 10}});
     f.refreshOnEntry();
     idle(f);
-    for (int i = 0; i < 20; ++i) { QCoreApplication::processEvents(); ::usleep(2000); }
+    settle();
     std::fprintf(stderr, "unrest: %d events; rows %s, strip %s, scroll %d, focus %s\n", int(unrest.seen.size()), row(f, "gpu_nv_ctgp").spin == spin ? "kept" : "replaced",
                  f.ocSpins_.first().second == tune ? "kept" : "replaced", f.tabs_->currentWidget()->findChild<QScrollBar *>() ? qobject_cast<QScrollArea *>(f.tabs_->currentWidget())->verticalScrollBar()->value() : -1,
                  typing && QApplication::focusWidget() == typing ? "kept" : "lost");

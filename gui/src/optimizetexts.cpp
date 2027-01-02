@@ -147,7 +147,7 @@ QString runningCalibration(const calibrationjob::Status &job) {
            + (job.minutesLeft > 0 ? QStringLiteral(" · ") + tr("about %1 min left").arg(job.minutesLeft) : QString());
 }
 
-CalibrationText calibrationText(const calibrationjob::Status &job, const QJsonObject &st, const QJsonObject &flag, bool studio) {
+CalibrationText calibrationText(const calibrationjob::Status &job, const QJsonObject &st, const QJsonObject &flag) {
     const QString state = st.value("state").toString();
     const QString details = (job.message + (job.detail.isEmpty() ? QString() : QStringLiteral("\n") + job.detail)).toHtmlEscaped();
     QString t, toolTip;
@@ -173,8 +173,7 @@ CalibrationText calibrationText(const calibrationjob::Status &job, const QJsonOb
     } else if (!flag.isEmpty()) t = tr("calibration scheduled for the next boot (%1 × %2 min)").arg(flag.value("sessions").toInt()).arg(flag.value("budget").toDouble(), 0, 'f', 0);
     else if (state == QLatin1String("done") || state == QLatin1String("incomplete") || state == QLatin1String("stopped"))
         t = tr("boot calibration %1: %2 of %3 session(s)").arg(state).arg(st.value("done").toInt()).arg(st.value("sessions").toInt());
-    else t = studio ? tr("Measures what the settings do on this computer. Autotune weighs its proposals with the result.")
-                     : tr("Autotune: a hardware-aware preset for the chosen goal, reviewed before anything is applied.");
+    else t = tr("Measures what the settings do on this computer. Autotune weighs its proposals with the result.");
     return {t, toolTip};
 }
 

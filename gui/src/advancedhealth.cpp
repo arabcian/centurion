@@ -473,7 +473,7 @@ void AdvancedHealthPage::updateMode() {
     scan_->setVisible(!guided && !code.isEmpty());
     newPreset_->setVisible(section_->currentData().toString() == QStringLiteral("presets"));
     stack_->setCurrentWidget(incidents ? incidentPage_ : static_cast<QWidget *>(view_));
-    if (deck_) deck_->setVisible(guided);
+    deck_->setVisible(guided);
     markSymptom(-1);
     hcAction_->setVisible(code == QStringLiteral("HC45") || code == QStringLiteral("HC47"));
     hcAction_->setText(code == QStringLiteral("HC45") ? tr("Add maintenance…") : tr("Mark as checked"));
@@ -486,7 +486,7 @@ void AdvancedHealthPage::updateMode() {
     related_->setVisible(false);
     scan_->setText(incidents ? tr("Reload") : tr("Run"));
     message_->clear();
-    if (guided && deck_) view_->setMessage(QCoreApplication::translate("DiagnosticsPage", "Choose a symptom or run a specific check using saved records."));
+    if (guided) view_->setMessage(QCoreApplication::translate("DiagnosticsPage", "Choose a symptom or run a specific check using saved records."));
     if (!incidents && !guided) view_->setMessage(code.isEmpty() ? tr("Save a preset to run several checks together.")
                                                      : tr("Press Run to read the sources of this investigation."));
 }
@@ -521,8 +521,6 @@ void AdvancedHealthPage::run() {
     for (const QString &c : codes) for (const QString &op : investigations::opsFor(c)) if (!ops.contains(op)) ops << op;
     setBusy(true);
     if (code == QStringLiteral("H18")) {
-        category_->setVisible(!deck_);
-        scan_->setVisible(!deck_);
         stack_->setCurrentWidget(view_);
         markSymptom(category_->currentIndex());
     }
@@ -597,7 +595,7 @@ void AdvancedHealthPage::startTriage(const QString &category) {
 /// Experimental: the key of the symptom whose report is shown stays pressed. -1 = none.
 void AdvancedHealthPage::markSymptom(int index) {
     symptom_ = index;
-    if (deck_) for (int i = 0; i < deck_->cells().size(); ++i) deck_->cells().at(i)->setChecked(i == index);
+    for (int i = 0; i < deck_->cells().size(); ++i) deck_->cells().at(i)->setChecked(i == index);
 }
 
 void AdvancedHealthPage::showCheck(healthcenter::Section section, const QString &code) {

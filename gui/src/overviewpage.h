@@ -82,11 +82,9 @@ private:
     void undoReview(const QString &id);
     void rebuildCards(const QJsonArray &cards);
     void report();
-    void layoutCards();
     void scheduleCardLayout();
     void showRecommendation(const QJsonArray &cards);
     void buildStudio(QVBoxLayout *root);          // Experimental: emblem, mirrored cards, what was checked
-    QFrame *classicCard(const QJsonObject &card);
     QFrame *studioCard(const QJsonObject &card);  // Experimental: one area
     void placeStudio();
     void syncSeal();
@@ -98,7 +96,6 @@ private:
     QLabel *empty_;
     QFrame *advice_;
     QPushButton *refreshButton_;
-    int columns_ = 0;
     bool cardLayoutPending_ = false;
     QString checkedAt_;
     bool stale_ = false, kernelAvailable_ = false;
@@ -125,7 +122,6 @@ private:
     QGroupBox *recent_ = nullptr, *side_ = nullptr;
     QLabel *hint_ = nullptr;
     QPushButton *triage_ = nullptr, *tools_ = nullptr, *report_ = nullptr;
-    QSet<QString> expanded_;
     QString recommendedTarget_;
     QJsonArray latestCards_;
     QTimer *debounce_;

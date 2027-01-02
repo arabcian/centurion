@@ -585,7 +585,6 @@ void FanCurveDialog::buildStudio() {
 
 void FanCurveDialog::showEvent(QShowEvent *e) {
     QDialog::showEvent(e);
-    if (!tiles_) return;
     // As wide as the longer of its two texts, so the row does not move when the profile changes.
     int wide = 0;
     for (const QString &text : {tr("Custom is on"), tr("Switch to Custom")}) {
@@ -621,18 +620,12 @@ void FanCurveDialog::reject() {
 void FanCurveDialog::showProfile(const QString &profile) {
     const bool same = profile == profile_;
     profile_ = profile;
-    if (tiles_) refreshCustom();  // whether Custom is offered may change without the profile, as on battery
+    refreshCustom();  // whether Custom is offered may change without the profile, as on battery
     if (same) return;
     const bool custom = profile == QLatin1String("custom");
-    if (tiles_) {
-        profileNote_->setText(custom ? tr("The Custom profile is on. The EC follows the stored curve.")
-                                     : tr("The %1 profile is on. The curve is stored, but takes effect only in Custom.").arg(HomeTab::profileLabel(profile)));
-        profileNote_->setStyleSheet(QStringLiteral("color:%1").arg(QLatin1String(custom ? theme::OK : theme::WARN)));
-        return;
-    }
-    profileNote_->setText(tr("<span style='color:%1'>Current profile is <b>%2</b> — the curve is stored "
-                             "but only takes effect in Custom.</span>").arg(theme::WARN, profile.toHtmlEscaped()));
-    profileNote_->setVisible(!custom);
+    profileNote_->setText(custom ? tr("The Custom profile is on. The EC follows the stored curve.")
+                                 : tr("The %1 profile is on. The curve is stored, but takes effect only in Custom.").arg(HomeTab::profileLabel(profile)));
+    profileNote_->setStyleSheet(QStringLiteral("color:%1").arg(QLatin1String(custom ? theme::OK : theme::WARN)));
 }
 
 void FanCurveDialog::refreshCustom() {
@@ -741,11 +734,6 @@ void FanCurveDialog::setBusy(bool b) {
     reload_->setEnabled(!b && !unsupported_);
     curve_->setEnabled(canEdit);
     assist_->setEnabled(canEdit);
-    if (!tiles_) {
-        stock_->setEnabled(canEdit);
-        apply_->setEnabled(canEdit && dirty());
-        return;
-    }
     // Locked: the one key that leads on is the PIN, not a grey Apply.
     apply_->setText(unlocked ? tr("Apply") : tr("Unlock to Edit"));
     apply_->setToolTip(unlocked ? tr("Write this curve to the EC.") : tr("The curve can be changed after you enter your PIN."));
@@ -784,13 +772,8 @@ void FanCurveDialog::setCells(const QStringList &keys) {
 }
 
 void FanCurveDialog::status(const QString &msg, const char *color) {
-    if (tiles_) {
-        status_->setStyleSheet(color ? QStringLiteral("color:%1").arg(QLatin1String(color)) : QString());
-        status_->setText(msg);
-        return;
-    }
-    status_->setText(color ? QStringLiteral("<span style='color:%1'>%2</span>").arg(color, msg.toHtmlEscaped())
-                           : msg.toHtmlEscaped());
+    status_->setStyleSheet(color ? QStringLiteral("color:%1").arg(QLatin1String(color)) : QString());
+    status_->setText(msg);
 }
 
 void FanCurveDialog::takeReply(const QJsonObject &j) {
@@ -826,7 +809,7 @@ void FanCurveDialog::takeReply(const QJsonObject &j) {
             if (lo > 0 && hi >= lo) limits_.insert(o.value("id").toInt(), {lo, hi});
         }
     }
-    if (tiles_ && fanNow_.isEmpty() && !fans_.isEmpty()) {
+    if (fanNow_.isEmpty() && !fans_.isEmpty()) {
         cpuRing_ = new dials::Ring(theme::DANGER, 48);
         cpuNow_ = tiles_->add(tr("CPU now"), cpuRing_, tr("The CPU's own sensor. The EC may read a different one, so its step can be one away."));
         for (const FanCurveFan &f : std::as_const(fans_)) {
@@ -888,7 +871,7 @@ static QMap<QString, int> responseReadings() {
 void FanCurveDialog::measureResponse(const QMap<QString, int> &baseline) {
     auto *timer = new QTimer(this);
     responseTimer_ = timer;
-    if (cells_) setCells(baseline.keys());
+    setCells(baseline.keys());
     QElapsedTimer elapsed;
     elapsed.start();
     connect(timer, &QTimer::timeout, this,
@@ -896,16 +879,13 @@ void FanCurveDialog::measureResponse(const QMap<QString, int> &baseline) {
              recent = QMap<QString, QList<int>>{}]() mutable {
         const int seconds = int(elapsed.elapsed() / 1000);
         const auto values = responseReadings();
-        QStringList lines;
         const auto show = [&](const QString &key, const QString &change, const QString &course = {}) {
-            lines << change + course;
-            if (!cells_) return;
             cell_[key].first->setText(change);
             cell_[key].second->setText(course.mid(2));  // without the comma that joins the two on one line
         };
         for (auto it = baseline.begin(); it != baseline.end(); ++it) {
             const auto key = it.key();
-            const auto name = cells_ && key.startsWith("fan") ? tr("Fan %1").arg(key.mid(3)) : key;
+            const auto name = key.startsWith("fan") ? tr("Fan %1").arg(key.mid(3)) : key;
             if (!values.contains(key)) {
                 recent.remove(key);
                 show(key, tr("%1: unavailable").arg(name));
@@ -929,14 +909,14 @@ void FanCurveDialog::measureResponse(const QMap<QString, int> &baseline) {
             }
             show(key, tr("%1: %2 → %3 RPM").arg(name).arg(it.value()).arg(v), course);
         }
-        response_->setText(tr("Measured after apply (%1 s)\n%2").arg(seconds).arg(cells_ ? QString() : lines.join("  ·  ")).trimmed());
+        response_->setText(tr("Measured after apply (%1 s)").arg(seconds));
         if (seconds >= 60) { timer->stop(); timer->deleteLater(); responseTimer_ = nullptr; }
     });
     timer->start(1000);
 }
 
 void FanCurveDialog::refreshLive() {
-    if (!tiles_ || !onscreen::visible(this)) return;
+    if (!onscreen::visible(this)) return;
     showProfile(pp::currentProfile(pp::primaryHandler()).value_or(profile_));
     if (fanNow_.isEmpty()) return;
     // The fan speeds are ACPI method calls answered by the EC: not on the GUI thread.
@@ -967,7 +947,6 @@ void FanCurveDialog::apply() {
     for (int x : lv) a << x;
     setBusy(true);
     if (responseTimer_) { delete responseTimer_; responseTimer_ = nullptr; }
-    if (!cells_) response_->clear();
     const auto baseline = responseReadings();
     status(tr("Writing the fan table…"));
     privileged::run(helper_, QJsonObject{{"fan_table", "set"}, {"levels", a}}, this, [this, baseline](const privileged::Result &r) {
@@ -978,7 +957,7 @@ void FanCurveDialog::apply() {
                                                        : tr("Written and verified. The EC follows it in the Custom profile."), theme::OK);
             if (close) { busy_ = false; QDialog::reject(); return; }
             if (!baseline.isEmpty()) measureResponse(baseline);
-            else (cells_ ? cell_.first().first : response_)->setText(tr("Fan response sensors unavailable."));
+            else cell_.first().first->setText(tr("Fan response sensors unavailable."));
         } else {
             status(tr("Write failed: %1").arg(r.message()), theme::DANGER);
         }
@@ -988,7 +967,7 @@ void FanCurveDialog::apply() {
 
 /// The table's ten step columns under the chart's ten points, whatever the width.
 void FanCurveDialog::refreshColumns() {
-    if (!tiles_ || table_->columnCount() != 12) return;
+    if (table_->columnCount() != 12) return;
     int side = fontMetrics().horizontalAdvance(QStringLiteral("1700–5200")) + 2 * theme::GAP_M;
     side = std::max(side, fontMetrics().horizontalAdvance(tr("Sensor %1").arg(10)) + 2 * theme::GAP_M);
     curve_->setGutter(side);
@@ -1031,69 +1010,42 @@ void FanCurveDialog::refreshTable() {
         else if (c.never) c.tip = tr("This fan's sensor never reaches this step (127 °C).");
         return c;
     };
-    if (tiles_) {
-        const int rows = 1 + int(fans_.size());
-        if (table_->rowCount() != rows || table_->columnCount() != 12) {
-            table_->clear();
-            table_->setRowCount(rows);
-            table_->setColumnCount(12);
-            const int line = fontMetrics().height();
-            int tall = 0;
-            for (int r = 0; r < rows; ++r) {
-                table_->setRowHeight(r, r ? 2 * line + theme::GAP_S : line + theme::GAP_S);
-                tall += table_->rowHeight(r);
-            }
-            table_->setFixedHeight(tall + 2 * table_->frameWidth());
-            refreshColumns();
+    const int rows = 1 + int(fans_.size());
+    if (table_->rowCount() != rows || table_->columnCount() != 12) {
+        table_->clear();
+        table_->setRowCount(rows);
+        table_->setColumnCount(12);
+        const int line = fontMetrics().height();
+        int tall = 0;
+        for (int r = 0; r < rows; ++r) {
+            table_->setRowHeight(r, r ? 2 * line + theme::GAP_S : line + theme::GAP_S);
+            tall += table_->rowHeight(r);
         }
-        QFont strong = font();
-        strong.setWeight(QFont::DemiBold);
-        const QColor lit = dials::alpha(QColor(theme::ACCENT), 0.12);
-        const int near = curve_->currentStep();
-        put(0, 0, tr("Level"), &dim);
-        put(0, 11, limits_.isEmpty() ? QString() : tr("RPM range"), &dim, tr("What the firmware allows for this fan."));
-        for (int s = 0; s < 10; ++s) {
-            const auto [text, diff] = level(s);
-            put(0, s + 1, text, diff ? &changed : nullptr)->setFont(strong);
-            table_->item(0, s + 1)->setBackground(s == near ? QBrush(lit) : QBrush());
-        }
-        for (int k = 0; k < fans_.size(); ++k) {
-            const FanCurveFan &f = fans_[k];
-            const bool axis = k == axisFan_;
-            const QString tip = axis ? tr("Its temperatures stand under the chart.") : tr("Click to put this fan's temperatures under the chart.");
-            put(k + 1, 0, tr("Fan %1").arg(f.id) + QLatin1Char('\n') + tr("Sensor %1").arg(f.sensor), axis ? &changed : nullptr, tip)->setFont(axis ? strong : font());
-            put(k + 1, 11, limits_.contains(f.id) ? QStringLiteral("%1–%2").arg(limits_[f.id].first).arg(limits_[f.id].second) : QString(), &dim,
-                tr("What the firmware allows for this fan."));
-            for (int s = 0; s < 10; ++s) {
-                const auto c = cell(k, s);
-                put(k + 1, s + 1, QString::number(c.rpm) + QLatin1Char('\n') + (c.never ? QStringLiteral("—") : tr("%1 °C").arg(f.temp[s])),
-                    c.outside ? &warn : c.never ? &dim : nullptr, c.tip)->setBackground(s == near ? QBrush(lit) : QBrush());
-            }
-        }
-        return;
+        table_->setFixedHeight(tall + 2 * table_->frameWidth());
+        refreshColumns();
     }
-    table_->clear();
-    table_->setRowCount(10);
-    table_->setColumnCount(2 + fans_.size());
-    QStringList hdr{tr("Step"), tr("Level")};
-    for (const FanCurveFan &f : std::as_const(fans_)) {
-        QString h = tr("Fan %1 (sensor %2)").arg(f.id).arg(f.sensor);
-        if (limits_.contains(f.id)) h += QLatin1Char('\n') + tr("%1–%2 RPM").arg(limits_[f.id].first).arg(limits_[f.id].second);
-        hdr << h;
-    }
-    table_->setHorizontalHeaderLabels(hdr);
-    for (int k = 0; k < fans_.size(); ++k)
-        if (limits_.contains(fans_[k].id))
-            table_->horizontalHeaderItem(2 + k)->setToolTip(tr("The firmware's RPM range for this fan (WMI fan limits): the EC table's "
-                                                               "lowest and highest level should stay inside it."));
+    QFont strong = font();
+    strong.setWeight(QFont::DemiBold);
+    const QColor lit = dials::alpha(QColor(theme::ACCENT), 0.12);
+    const int near = curve_->currentStep();
+    put(0, 0, tr("Level"), &dim);
+    put(0, 11, limits_.isEmpty() ? QString() : tr("RPM range"), &dim, tr("What the firmware allows for this fan."));
     for (int s = 0; s < 10; ++s) {
-        put(s, 0, QString::number(s));
         const auto [text, diff] = level(s);
-        put(s, 1, text, diff ? &changed : nullptr);
-        for (int k = 0; k < fans_.size(); ++k) {
+        put(0, s + 1, text, diff ? &changed : nullptr)->setFont(strong);
+        table_->item(0, s + 1)->setBackground(s == near ? QBrush(lit) : QBrush());
+    }
+    for (int k = 0; k < fans_.size(); ++k) {
+        const FanCurveFan &f = fans_[k];
+        const bool axis = k == axisFan_;
+        const QString tip = axis ? tr("Its temperatures stand under the chart.") : tr("Click to put this fan's temperatures under the chart.");
+        put(k + 1, 0, tr("Fan %1").arg(f.id) + QLatin1Char('\n') + tr("Sensor %1").arg(f.sensor), axis ? &changed : nullptr, tip)->setFont(axis ? strong : font());
+        put(k + 1, 11, limits_.contains(f.id) ? QStringLiteral("%1–%2").arg(limits_[f.id].first).arg(limits_[f.id].second) : QString(), &dim,
+            tr("What the firmware allows for this fan."));
+        for (int s = 0; s < 10; ++s) {
             const auto c = cell(k, s);
-            put(s, 2 + k, tr("%1 RPM @ %2").arg(c.rpm).arg(c.never ? QStringLiteral("—") : tr("%1 °C").arg(fans_[k].temp[s])),
-                c.outside ? &warn : c.never ? &dim : nullptr, c.tip);
+            put(k + 1, s + 1, QString::number(c.rpm) + QLatin1Char('\n') + (c.never ? QStringLiteral("—") : tr("%1 °C").arg(f.temp[s])),
+                c.outside ? &warn : c.never ? &dim : nullptr, c.tip)->setBackground(s == near ? QBrush(lit) : QBrush());
         }
     }
 }

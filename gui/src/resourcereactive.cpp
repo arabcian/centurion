@@ -873,8 +873,8 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
     rightLayout->addWidget(canvas, 1);
     // Experimental: the key groups stand in a panel of their own, right of the keys as the indicators are left of them.
     auto *groups = new QGroupBox(tr("Key groups"), page);
-    if (groups) glyphs::title(groups, "table");
-    QBoxLayout *tools = static_cast<QBoxLayout *>(new QVBoxLayout(groups));
+    glyphs::title(groups, "table");
+    auto *tools = new QVBoxLayout(groups);
     tools->setSpacing(theme::GAP_S);
     QList<QPushButton *> groupButtons;
     for (const auto &[name, test] : keyGroups()) {
@@ -923,8 +923,7 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
         const int target = selected_;
         update([target](Config &c) { c.indicators[target].keys.clear(); });
     });
-    const auto zoomKey = [&]() -> QAbstractButton * { return static_cast<QAbstractButton *>(new QPushButton(right)); };
-    auto *zoomOut = zoomKey(), *zoomIn = zoomKey(), *fit = zoomKey();
+    auto *zoomOut = new QPushButton(right), *zoomIn = new QPushButton(right), *fit = new QPushButton(right);
     zoomOut->setText(QStringLiteral("−"));
     zoomIn->setText(QStringLiteral("+"));
     fit->setText(tr("Fit"));

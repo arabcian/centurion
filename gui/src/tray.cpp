@@ -829,7 +829,7 @@ void Tray::addSceneMenu() {
     SceneEngine *eng = win_->scenes();
     const QStringList sceneNames = scenes::names();
     if (sceneNames.isEmpty()) return;
-    const QString active = eng->active().isEmpty() ? QString() : eng->active();
+    const QString active = eng->active();
     menu_->setProperty(TrayMenu::VALUE, active.isEmpty() ? tr("No active scene") : tr("Scene: %1").arg(active));
     QMenu *sm = menu_->addMenu(sceneMenuIcon(), tr("Scene"));
     sm->menuAction()->setProperty(TrayMenu::VALUE, active);

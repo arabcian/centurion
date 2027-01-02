@@ -643,7 +643,6 @@ void MainWindow::installExperimentalShell() {
 }
 
 void MainWindow::rebuildExperimentalNavigation() {
-    if (!expBar_) return;
     for (QPushButton *old : std::as_const(expNavButtons_)) {
         // A deferred old auto-exclusive button must not compete with the new keys.
         old->setAutoExclusive(false);
@@ -703,7 +702,7 @@ QString MainWindow::navigationToolTip(const QString &id, const QString &name, in
 }
 
 void MainWindow::setNavigationNamesHidden(bool hidden) {
-    if (!expBar_ || hidden == expNamesHidden_) return;
+    if (hidden == expNamesHidden_) return;
     expNamesHidden_ = hidden;
     expBar_->setNamesWanted(!hidden);
     guisettings::open().setValue(QStringLiteral("ui/rail_collapsed"), hidden);
@@ -835,19 +834,16 @@ void MainWindow::showNavigationPreferences() {
     };
     addStartup(QStringLiteral("last"), tr("Restore last page"));
     for (const auto &target : targets) if (target.id.startsWith(QLatin1String("page/"))) addStartup(target.id.mid(5), target.label);
-    if (expBar_) {
-        menu.addSeparator();
-        auto *names = menu.addAction(tr("Show page names"));
-        names->setCheckable(true);
-        names->setChecked(!expNamesHidden_);
-        names->setShortcut(QKeySequence(QStringLiteral("Ctrl+B")));
-        connect(names, &QAction::triggered, this, [this](bool on) { setNavigationNamesHidden(!on); });
-    }
+    menu.addSeparator();
+    auto *names = menu.addAction(tr("Show page names"));
+    names->setCheckable(true);
+    names->setChecked(!expNamesHidden_);
+    names->setShortcut(QKeySequence(QStringLiteral("Ctrl+B")));
+    connect(names, &QAction::triggered, this, [this](bool on) { setNavigationNamesHidden(!on); });
     menu.exec(QCursor::pos());
 }
 
 void MainWindow::syncExperimentalNavigation() {
-    if (!expBar_) return;
     const int i = tabs_->currentIndex();
     if (i < 0 || i >= tabs_->count()) return;
     const QString id = tabs_->tabBar()->tabData(i).toString();
@@ -857,7 +853,6 @@ void MainWindow::syncExperimentalNavigation() {
 }
 
 void MainWindow::syncHealthChip(int level) {
-    if (!expBar_) return;
     QPushButton *chip = expBar_->healthChip();
     chip->setProperty("healthLevel", level);
     chip->setVisible(level >= 0);
@@ -871,7 +866,6 @@ void MainWindow::syncHealthChip(int level) {
 }
 
 void MainWindow::syncStatusChips() {
-    if (!expProfileChip_) return;
     const QString profile = pp::Watcher::instance().current().value_or(QString());
     expProfileChip_->setVisible(!profile.isEmpty());
     if (!profile.isEmpty()) {
@@ -891,7 +885,6 @@ void MainWindow::syncStatusChips() {
 }
 
 void MainWindow::refreshStatusChipTheme() {
-    if (!expProfileChip_) return;
     const QString profile = expProfileChip_->property("profileId").toString();
     if (!profile.isEmpty()) expProfileChip_->setIcon(experimentalui::dotIcon(QColor(theme::profileAccent(pp::meaning(profile)))));
 }

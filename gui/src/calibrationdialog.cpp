@@ -188,7 +188,7 @@ namespace {
 QWidget *segments(QButtonGroup *group, const QStringList &names) {
     QWidget *host = new QFrame;
     auto *row = new QHBoxLayout(host);
-    row->setContentsMargins(QMargins(3, 3, 3, 3));
+    row->setContentsMargins(3, 3, 3, 3);
     row->setSpacing(2);
     host->setObjectName(QStringLiteral("segmentRail"));
     for (int i = 0; i < names.size(); ++i) {

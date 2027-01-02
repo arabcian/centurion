@@ -126,11 +126,11 @@ private:
     FanCurveWidget *curve_ = nullptr;
     QTableWidget *table_ = nullptr;
     QLabel *status_ = nullptr, *response_ = nullptr, *profileNote_ = nullptr;
-    QPushButton *reload_ = nullptr, *stock_ = nullptr, *apply_ = nullptr, *assist_ = nullptr;
+    QPushButton *reload_ = nullptr, *apply_ = nullptr, *assist_ = nullptr;
     QPushButton *undo_ = nullptr, *redo_ = nullptr, *revert_ = nullptr, *lower_ = nullptr, *raise_ = nullptr, *saved_ = nullptr;
     QPushButton *toCustom_ = nullptr;
     QMenu *savedMenu_ = nullptr;
-    QHBoxLayout *cells_ = nullptr;  ///< the measured response, one equal cell per sensor; Experimental only
+    QHBoxLayout *cells_ = nullptr;  ///< the measured response, one equal cell per sensor
     QMap<QString, QPair<QLabel *, QLabel *>> cell_;
     void setCells(const QStringList &keys);
     pageparts::ReadingTiles *tiles_ = nullptr;

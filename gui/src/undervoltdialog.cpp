@@ -69,7 +69,7 @@ UndervoltDialog::UndervoltDialog(const Input &in, QWidget *parent) : QDialog(par
             else clock_->setValue(mhz);
         });
     }
-    QWidget *goals = static_cast<QWidget *>(pageparts::rail({goals_[0], goals_[1], goals_[2]}));
+    QWidget *goals = pageparts::rail({goals_[0], goals_[1], goals_[2]});
     clock_ = new QSpinBox;
     const int peak = uvplan::goalClock(in_.base, in_.start, Goal::Speed);
     clock_->setRange(int(in_.base.value(in_.start).y()), peak);
