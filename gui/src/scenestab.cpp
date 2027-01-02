@@ -1948,17 +1948,15 @@ void ScenesTab::updatePowerLabel() {
                     : *ac ? tr("Now on AC power") : tr("Now on battery");
     if (!active.isEmpty()) t += QStringLiteral("  ·  ") + tr("active scene: %1").arg(active);
     // Temperature control shows nowhere else that it lowered the profile.
-    if (const auto cooling = eng_->coolingProfile(); applyCard_ && !cooling.isEmpty())
+    if (const auto cooling = eng_->coolingProfile(); !cooling.isEmpty())
         t += QStringLiteral("  ·  ") + tr("cooling: %1 for now").arg(HomeTab::profileLabel(cooling));
     power_->setText(t);
-    if (!rulesNote_) return;
     const auto a = eng_->autoConfig();
     if (a.rules.isEmpty()) rulesNote_->setText(tr("Apply a scene while an app or game runs."));
     else {
         rulesNote_->setText(tr("%n rule(s)", nullptr, a.rules.size()) + QStringLiteral(" · ") + eng_->ruleStatusText());
     }
-    if (!applyCard_) return;
-    // Experimental: the remark only when there is a rule; the rules themselves in the key's tooltip.
+    // The remark only when there is a rule; the rules themselves in the key's tooltip.
     rulesNote_->setVisible(!a.rules.isEmpty());
     QStringList list{tr("On AC power, applies a scene while an app or game runs and the scene before it when the app closes.")};
     for (const auto &r : a.rules)
@@ -1969,7 +1967,7 @@ void ScenesTab::updatePowerLabel() {
 
 void ScenesTab::setStatus(const QString &msg, const char *color) {
     status_->setText(msg);
-    if (applyCard_) status_->setVisible(!msg.isEmpty());
+    status_->setVisible(!msg.isEmpty());
     theme::setLiveSheet(status_, [color] { return QStringLiteral("color:%1; background:transparent;").arg(color ? color : theme::FG_DIM); });
 }
 
@@ -1980,9 +1978,8 @@ void ScenesTab::syncActivity() {
 }
 
 void ScenesTab::syncLastApply() {
-    if (applyCard_) { lastApply_->setText(state_->lastApply_); applyCard_->show(*state_); return; }
     lastApply_->setText(state_->lastApply_);
-    lastApply_->setVisible(!state_->lastApply_.isEmpty());
+    applyCard_->show(*state_);
 }
 
 void SceneTabState::updateLastApply(const QString &scene) {

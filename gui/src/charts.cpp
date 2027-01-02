@@ -586,7 +586,7 @@ void LineChart::mouseMoveEvent(QMouseEvent *e) {
     int best = -1; double distance = 40.0 * 40.0;
     if (plotted_.size() > 1) distance = std::pow(width() / double(plotted_.size() - 1) + 40.0, 2);
     for (int i=0; i<plotted_.size(); ++i) {
-        const auto d = plotted_.at(i) - pos; const double d2=d.x()*d.x()+0.0;
+        const auto d = plotted_.at(i) - pos; const double d2=d.x()*d.x();
         if (d2 < distance) { best=i; distance=d2; }
     }
     if (keyboardSample_ >= 0) {

@@ -733,7 +733,7 @@ void LightingTab::setBusy(bool b) {
     }
     layoutNote_->setText(note);
     layoutNote_->setVisible(!note.isEmpty());
-    if (noteBalance_) noteBalance_->setVisible(!note.isEmpty());
+    noteBalance_->setVisible(!note.isEmpty());
     syncPreviewTimer();refreshBudget();
 }
 
@@ -1269,14 +1269,10 @@ bool LightingTab::draftFits() const {
 void LightingTab::refreshBudget() {
     const int used = encodedLen(work_);
     const bool fits = draftFits();
-    budget_->setText(tr("%1 / %2 bytes · %3 effect(s)%4").arg(used).arg(REPORT_LEN).arg(work_.size())
-                         .arg(dirty() ? tr(" · not applied") : QString()));
+    budget_->setText(tr("%1 of %2 bytes").arg(used).arg(REPORT_LEN) + QLatin1Char('\n') + (dirty() ? tr("Not applied yet") : tr("As on the keyboard")));
     theme::setLiveSheet(budget_, [fits] { return fits ? QString() : QStringLiteral("color: %1;").arg(theme::DANGER); });
-    if (memory_) {
-        budget_->setText(tr("%1 of %2 bytes").arg(used).arg(REPORT_LEN) + QLatin1Char('\n') + (dirty() ? tr("Not applied yet") : tr("As on the keyboard")));
-        memory_->setInk(fits ? theme::ACCENT : theme::DANGER);
-        memory_->setValue(std::min(1.0, double(used) / REPORT_LEN), QStringLiteral("%1%").arg(qRound(100.0 * used / REPORT_LEN)));
-    }
+    memory_->setInk(fits ? theme::ACCENT : theme::DANGER);
+    memory_->setValue(std::min(1.0, double(used) / REPORT_LEN), QStringLiteral("%1%").arg(qRound(100.0 * used / REPORT_LEN)));
     budget_->setToolTip(!fits?tr("Draft exceeds controller capacity or contains invalid effect fields."):tr("Draft report size; Apply sends the effect list to the controller."));
     const bool edit = canEditEffects();
     apply_->setEnabled(edit && dirty() && fits);

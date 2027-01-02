@@ -808,11 +808,6 @@ void RyzenTab::ensureCores() {
             if (c == 6) h->setToolTip(tr("RAPL core energy per second (needs 'VID + power')."));
             g->addWidget(h, 1, at(c));
         }
-        auto *line = new QFrame;
-        line->setFrameShape(QFrame::HLine);
-        theme::setLiveSheet(line, [] { return QStringLiteral("color:%1;").arg(theme::BORDER_SOFT); });
-        g->addWidget(line, 2, 0, 1, COLS);
-        line->hide();
 
         for (int s = 0; s < SLOTS_PER_CCD; ++s) {
             const QString cpuHint = slotHint(layout_, ccd, s);
@@ -1628,7 +1623,7 @@ void RyzenTab::showEvent(QShowEvent *e) {
     updateCurveMonitor();
 }
 
-bool RyzenTab::monitorShown() const { return (readings_ ? readings_ : curveControls_)->isVisible(); }
+bool RyzenTab::monitorShown() const { return readings_->isVisible(); }
 
 void RyzenTab::updateCurveMonitor() {
     if (!monitorShown()) {
@@ -2145,11 +2140,10 @@ void RyzenTab::showMsr(const QJsonObject &s, bool fresh) {
         if (auto *trace = traces_.value(packagePower_)) trace->push(package.isDouble() ? std::optional(package.toDouble()) : std::nullopt);
     }
     limitReadings_.value(QStringLiteral("PPT"))->setToolTip(powerLimits.join(QLatin1Char('\n')));
-    monitorDetails_->setText(details.join(limitRings_.isEmpty() ? QStringLiteral("<br>") : QStringLiteral("&nbsp;&nbsp;·&nbsp; ")));
-    if (readings_) {  // the line keeps its place while the monitor is on: the pages below must not move
-        if (details.isEmpty()) monitorDetails_->setText(QStringLiteral("&nbsp;"));
-        monitorDetails_->setVisible(msrOn_->isChecked());
-    } else monitorDetails_->setVisible(!details.isEmpty());
+    monitorDetails_->setText(details.join(QStringLiteral("&nbsp;&nbsp;·&nbsp; ")));
+    // The line keeps its place while the monitor is on: the pages below must not move.
+    if (details.isEmpty()) monitorDetails_->setText(QStringLiteral("&nbsp;"));
+    monitorDetails_->setVisible(msrOn_->isChecked());
 }
 
 void RyzenTab::toggleRecording() {
