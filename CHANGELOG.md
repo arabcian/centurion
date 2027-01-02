@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Changed
+- **Gentoo:** the stable branch has `sys-power/centurion` instead of `centurion-experimental`: `centurion-2027.1.1` builds the release and `centurion-9999` the
+  stable branch, as in the [centurion overlay](https://github.com/arabcian/centurion-overlay). With a copy of the old one in a local overlay, unmerge it first.
+
 ## [2027.1.1] - 2027-01-02
 
 Published as a beta.
