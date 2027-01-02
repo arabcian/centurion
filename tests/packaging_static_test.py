@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EBUILD = 'packaging/gentoo/sys-power/centurion-experimental/centurion-experimental-9999.ebuild'
+EBUILD = 'packaging/gentoo/sys-power/centurion/centurion-9999.ebuild'
 SPEC = 'packaging/fedora/centurion-experimental.spec'
 PKGBUILD = 'packaging/arch/centurion-experimental-git/PKGBUILD'
 DEB = 'packaging/debian/build-deb.sh'

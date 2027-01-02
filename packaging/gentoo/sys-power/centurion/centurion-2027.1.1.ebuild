@@ -10,17 +10,29 @@ RUST_MIN_VER="1.89.0"
 LLVM_COMPAT=( {20..23} )
 LLVM_OPTIONAL=1
 
-inherit cargo cmake flag-o-matic git-r3 linux-info llvm-r2 optfeature systemd toolchain-funcs udev xdg
+inherit cargo cmake flag-o-matic linux-info llvm-r2 optfeature systemd toolchain-funcs udev xdg
 
-DESCRIPTION="Centurion with the new interface: power, firmware and CPU/GPU curve tuning"
+DESCRIPTION="Power profile, firmware and CPU/GPU curve tuning for Lenovo Legion laptops"
 HOMEPAGE="https://github.com/arabcian/centurion"
-EGIT_REPO_URI="https://github.com/arabcian/centurion.git"
-EGIT_BRANCH="dev"
 
-# OFL-1.1: the bundled heading fonts
-LICENSE="GPL-3+ OFL-1.1"
+if [[ ${PV} == *9999* ]]; then
+	inherit git-r3
+	EGIT_REPO_URI="https://github.com/arabcian/centurion.git"
+	# Follows with each release; sys-power/centurion-dev builds the dev branch.
+	EGIT_BRANCH="stable"
+else
+	# The release files still carry the earlier name. The crates are in the tarball (vendor/).
+	MY_P="centurion-experimental-${PV}"
+	SRC_URI="https://github.com/arabcian/centurion/releases/download/v${PV}/${MY_P}.tar.xz"
+	S="${WORKDIR}/${MY_P}"
+	KEYWORDS="~amd64"
+fi
+
+LICENSE="GPL-3+"
 # Dependent crate licenses
-LICENSE+=" Apache-2.0 MIT Unicode-3.0"
+LICENSE+=" Apache-2.0 CC0-1.0 ISC MIT Unicode-3.0"
+# Bundled heading fonts
+LICENSE+=" OFL-1.1"
 SLOT="0"
 IUSE="acpi-call backup clang diagnostics kde lto mqtt +netguard nettools nvidia pgo ryzen-smu screencast sensors test vulkan X +xkb"
 REQUIRED_USE="
@@ -42,10 +54,8 @@ DEPEND="
 # Optional tools from the Gentoo repository are USE flags; the program finds them at
 # runtime and works without them. Tools that only other overlays carry (zenpower3,
 # zenergy, wlr-randr, brightnessctl, MangoHud) are used when installed: see pkg_postinst.
-# Same files, helpers and polkit actions as sys-power/centurion: one replaces the other.
 RDEPEND="
 	${DEPEND}
-	!sys-power/centurion
 	sys-auth/polkit
 	acpi-call? ( sys-power/acpi_call )
 	backup? (
@@ -119,10 +129,14 @@ pkg_setup() {
 }
 
 src_unpack() {
-	git-r3_src_unpack
-	pushd "${S}" > /dev/null || die
-	cargo_live_src_unpack
-	popd > /dev/null || die
+	if [[ ${PV} == *9999* ]]; then
+		git-r3_src_unpack
+		pushd "${S}" > /dev/null || die
+		cargo_live_src_unpack
+		popd > /dev/null || die
+	else
+		cargo_src_unpack
+	fi
 }
 
 src_prepare() {
@@ -159,7 +173,7 @@ src_configure() {
 	# Portable build: no -march=native (that comes from the user's *FLAGS).
 	# CENTURION_HELPER_DIR must match the polkit exec.path.
 	local mycmakeargs=(
-		-DCENTURION_HELPER_DIR="${EPREFIX}/usr/libexec/centurion"
+		-DCENTURION_HELPER_DIR="${EPREFIX}/usr/libexec/${PN}"
 		-DCENTURION_NATIVE=OFF
 		-DCENTURION_LTO=$(usex lto)
 		-DCENTURION_PGO=$(usev pgo use)
@@ -248,7 +262,7 @@ src_test() {
 }
 
 src_install() {
-	local libexec="${EPREFIX}/usr/libexec/centurion"
+	local libexec="${EPREFIX}/usr/libexec/${PN}"
 	local r="$(cargo_target_dir)"
 
 	_centurion_subst() {
@@ -256,7 +270,7 @@ src_install() {
 			-e "s|@LIBEXEC@|${libexec}|g" "${1}" > "${2}" || die
 	}
 
-	exeinto /usr/libexec/centurion
+	exeinto /usr/libexec/${PN}
 	doexe "${r}"/{legion-profile-helper,fwattr-helper,ryzen-co-helper,tune-helper,tune-profile-helper,intel-uv-helper,legion-gpu-helper,legion-firmware-helper,lighting-helper,amdgpu-helper,nvcurve-sensors,legion-ec-sensors,health-reader,centurion-boot-guard,backup-helper,sysadmin-helper,sysadmin-config-helper,tune-admin-helper}
 	use netguard && doexe "${r}"/netguard-helper
 	exeopts -m0700
@@ -322,12 +336,12 @@ pkg_prerm() {
 	# still there (same as uninstall.sh and the Arch/Fedora packages).
 	if [[ -z ${REPLACED_BY_VERSION} && -z ${ROOT} ]]; then
 		printf '%s' '{"op":"restore"}' \
-			| "${EPREFIX}"/usr/libexec/centurion/tune-helper >/dev/null 2>&1 \
+			| "${EPREFIX}"/usr/libexec/${PN}/tune-helper >/dev/null 2>&1 \
 			|| ewarn "tune restore failed; some knobs may stay changed until reboot"
 		# Health > Misc settings have a record of their own.
 		if [[ -e ${EPREFIX}/var/lib/centurion/testing-changes.json ]]; then
 			printf '%s' '{"op":"testing_restore","all":true}' \
-				| "${EPREFIX}"/usr/libexec/centurion/tune-helper >/dev/null 2>&1 \
+				| "${EPREFIX}"/usr/libexec/${PN}/tune-helper >/dev/null 2>&1 \
 				|| ewarn "Misc restore failed; some settings may stay changed until reboot"
 		fi
 	fi
