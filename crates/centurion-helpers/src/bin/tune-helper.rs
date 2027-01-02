@@ -895,13 +895,16 @@ fn storage_preflight(values: &mut Map<String, Value>, targets: &Value, review: S
 
 // PCIe functions often hardwire the legacy latency byte to 00. Do not leave a
 // new restore obligation for a successful write that demonstrably did nothing.
-// Keep every older original, game layer, ambiguous write and unavailable device.
+// Keep every older original, ambiguous write and unavailable device.
 fn forget_unchanged_latency(st: &mut State, written: &std::collections::HashSet<PathBuf>,
                             read: impl Fn(&Path) -> Option<String>) {
-    if written.is_empty() || st.game.is_some() { return; }
+    if written.is_empty() { return; }
+    let mut fresh = st.game.as_mut().map(|g| &mut g.fresh);
     st.baseline.retain(|(k, p, original)| {
-        !(k == "pci.latency_timer" && original == "00" && written.contains(p)
-          && read(p).as_deref() == Some("00"))
+        let unchanged = k == "pci.latency_timer" && original == "00" && written.contains(p)
+          && read(p).as_deref() == Some("00");
+        if let (true, Some(fresh)) = (unchanged, fresh.as_mut()) { fresh.remove(p); }
+        !unchanged
     });
     if !st.baseline.iter().any(|(k, _, _)| k == "pci.latency_timer") {
         st.origins.remove("pci.latency_timer");
@@ -1196,7 +1199,7 @@ impl<'a> Batch<'a> {
             match result {
                 Ok(()) => {
                     row.written += 1;
-                    if fresh && !self.game && t.key == "pci.latency_timer" { self.fresh_latency.insert(f.clone()); }
+                    if fresh && t.key == "pci.latency_timer" { self.fresh_latency.insert(f.clone()); }
                     row.checks.push((f.clone(), data.clone()));
                     if !self.game {
                         self.st.wrote(&f, t.key, &data);
@@ -1379,7 +1382,7 @@ fn mark_reverted(row: &mut Value, by: &str, group: &[&str]) {
 }
 
 /// Rule::Each: every setting that did not hold gets the value it had before this request, and so do those that belong to
-/// it. All the others stay.
+/// it. All the others stay, also in a file that one of these wrote as well.
 fn take_back(st: &mut State, start: &State, tried: &[(String, PathBuf, String)], stamps: &StorageStamps, results: &mut [Value]) {
     let bad: Vec<String> = results.iter().filter(|r| failed(r)).filter_map(|r| r["key"].as_str().map(str::to_owned)).collect();
     let bad: Vec<&str> = bad.iter().map(String::as_str).collect();
@@ -1387,12 +1390,31 @@ fn take_back(st: &mut State, start: &State, tried: &[(String, PathBuf, String)],
     let back = goes_back(&bad, &written);
     let of = |key: &str| back.iter().any(|(k, _)| *k == key);
     let files: Vec<(String, PathBuf, String)> = tried.iter().filter(|(k, _, _)| of(k)).cloned().collect();
+    // What each file goes back to: what the last setting that stays had made of it, or else what it held before the request.
+    // `tried` has the value from before each write, so that is the one on record with the write after it.
+    let mut moved: Vec<(String, PathBuf, String)> = Vec::new();
+    for (_, p, _) in &files {
+        if moved.iter().any(|(_, q, _)| q == p) { continue; }
+        let on_file: Vec<_> = tried.iter().filter(|(_, q, _)| q == p).collect();
+        let next = on_file.iter().rposition(|(k, _, _)| !of(k)).map_or(0, |i| i + 1);
+        if let Some(&back) = on_file.get(next) { moved.push(back.clone()); }
+    }
     // A file the kernel refused still has its value: writing it again would fail again.
-    let moved: Vec<(String, PathBuf, String)> = files.iter().filter(|(k, p, v)| tune::find(k).map_or(true, |t| moves(t, p, v))).cloned().collect();
+    moved.retain(|(k, p, v)| tune::find(k).map_or(true, |t| moves(t, p, v)));
     let report = write_back(&moved, stamps);
     let stuck: Vec<&(String, PathBuf, String)> = moved.iter().zip(&report.evidence).filter(|(_, e)| !e.settled()).map(|(m, _)| m).collect();
     for (_, p, _) in &files {
         if stuck.iter().any(|(_, q, _)| q == p) { continue; }  // its original stays on record
+        if let Some((stays, _, _)) = tried.iter().find(|(k, q, _)| q == p && !of(k)) {
+            // Still changed: the original stays on record, as the remaining setting's.
+            if !start.has(p) { if let Some(row) = st.baseline.iter_mut().find(|(_, q, _)| q == p) { row.0 = stays.clone(); } }
+            if let Some(now) = st.writes.remove(p) {
+                let mut w: Vec<_> = start.writes.get(p).into_iter().flatten().filter(|(k, _)| of(k)).cloned().collect();
+                w.extend(now.into_iter().filter(|(k, _)| !of(k)));
+                st.writes.insert(p.clone(), w);
+            }
+            continue;
+        }
         if !start.has(p) { st.baseline.retain(|(_, q, _)| q != p); }
         if let (Some(g), Some(was)) = (st.game.as_mut(), start.game.as_ref()) {
             if was.fresh.contains(p) { g.fresh.insert(p.clone()); } else { g.fresh.remove(p); }
@@ -1407,9 +1429,9 @@ fn take_back(st: &mut State, start: &State, tried: &[(String, PathBuf, String)],
         let Some((_, by)) = back.iter().find(|(k, _)| *k == key) else { continue };
         let group: Vec<&str> = back.iter().filter(|(_, b)| b == by).map(|(k, _)| *k).collect();
         mark_reverted(row, by, &group);
-        if let Some((_, _, old)) = stuck.iter().find(|(k, _, _)| *k == key) {
+        if let Some((by, _, old)) = stuck.iter().find(|(_, p, _)| files.iter().any(|(k, q, _)| *k == key && q == p)) {
             let tried = setting_word(&row["value"]);
-            let why = report.errors.iter().find(|e| e["key"] == key.as_str()).and_then(|e| e["error"].as_str()).unwrap_or("could not be written back");
+            let why = report.errors.iter().find(|e| e["key"] == by.as_str()).and_then(|e| e["error"].as_str()).unwrap_or("could not be written back");
             explain(row, &Refusal::new(Code::RestoreFailed, why).tried(tried).now(tune::reading(tune::find(&key).expect("known key"))).old(Some(old.clone())));
             row["reverted"] = json!(false);
         }
@@ -1419,19 +1441,23 @@ fn take_back(st: &mut State, start: &State, tried: &[(String, PathBuf, String)],
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RestoreEvidence {
     Failed, Deferred, PolicySkipped, WrittenUnknown, Mismatch, Matched,
+    /// Deferred because the PCI device sleeps, which can last for hours.
+    Asleep,
     /// The target went away for good (tune::target_gone): nothing is left to restore.
     Gone,
 }
 impl RestoreEvidence {
     /// The original need not be kept any longer.
     fn settled(self) -> bool { matches!(self, Self::Matched | Self::Gone) }
+    /// The end of a game need not wait for it. A sleeping device keeps its original in the baseline for the next restore.
+    fn ends_game(self) -> bool { self.settled() || self == Self::Asleep }
 }
 fn restore_receipts(items: &[(String, PathBuf, String)], evidence: &[RestoreEvidence]) -> Vec<Value> {
     let mut rows: std::collections::BTreeMap<&str, [usize; 6]> = std::collections::BTreeMap::new();
     for ((key, _, _), result) in items.iter().zip(evidence.iter()).filter(|(_, e)| **e != RestoreEvidence::Gone) {
         let c = rows.entry(key).or_default();
         c[match result {
-            RestoreEvidence::Failed => 0, RestoreEvidence::Deferred => 1, RestoreEvidence::PolicySkipped => 2,
+            RestoreEvidence::Failed => 0, RestoreEvidence::Deferred | RestoreEvidence::Asleep => 1, RestoreEvidence::PolicySkipped => 2,
             RestoreEvidence::WrittenUnknown => 3, RestoreEvidence::Mismatch => 4, RestoreEvidence::Matched | RestoreEvidence::Gone => 5,
         }] += 1;
     }
@@ -1503,7 +1529,7 @@ fn write_back(items: &[(String, PathBuf, String)], stamps: &StorageStamps) -> Re
             }
             // A previously writable PCI function may now be suspended. Never
             // wake it just to restore; keep the original for a later retry.
-            Err(e) if matches!(tune::find(key).map(|t| &t.target), Some(tune::Target::PciLatency)) && e.contains("skipped (GPU tree or suspended device)") => { evidence[i] = RestoreEvidence::Deferred; }
+            Err(e) if matches!(tune::find(key).map(|t| &t.target), Some(tune::Target::PciLatency)) && e.contains("skipped (GPU tree or suspended device)") => { evidence[i] = RestoreEvidence::Asleep; }
             // Best-effort rows (IRQs, PCI/USB devices): not an error, but the
             // original stays recorded for the next restore instead of being lost.
             // Unless the kernel refuses a knob that already holds its original (a managed IRQ never moved):
@@ -1550,7 +1576,7 @@ fn write_back(items: &[(String, PathBuf, String)], stamps: &StorageStamps) -> Re
     for row in &mut report.per_key {
         if row["key"] != "pci.latency_timer" || row["deferred"] == 0 { continue; }
         let devices: Vec<Value> = items.iter().zip(&report.evidence).filter_map(|((k, f, _), result)| {
-            if k != "pci.latency_timer" || *result != RestoreEvidence::Deferred { return None; }
+            if k != "pci.latency_timer" || !matches!(result, RestoreEvidence::Deferred | RestoreEvidence::Asleep) { return None; }
             let dev = f.parent()?;
             let id = dev.file_name()?.to_str()?;
             if !dev.starts_with("/sys/devices") || id.len() != 12 ||
@@ -1588,9 +1614,11 @@ impl RestoreReport {
 
     fn into_json(self) -> Value {
         let restored = self.evidence.iter().filter(|&&e| e == RestoreEvidence::Matched).count();
-        let deferred = self.evidence.iter().filter(|e| matches!(e, RestoreEvidence::Deferred | RestoreEvidence::PolicySkipped)).count();
+        let asleep = self.evidence.iter().filter(|&&e| e == RestoreEvidence::Asleep).count();
+        let deferred = asleep + self.evidence.iter().filter(|e| matches!(e, RestoreEvidence::Deferred | RestoreEvidence::PolicySkipped)).count();
         let mut reply = json!({"restored": restored, "errors": self.errors, "per_key": self.per_key});
         if deferred > 0 { reply["deferred"] = json!(deferred); }
+        if asleep > 0 { reply["asleep"] = json!(asleep); }
         if !self.gone.is_empty() { reply["gone"] = json!(self.gone); }
         reply
     }
@@ -1687,7 +1715,7 @@ impl GameLayer {
         self.fresh.clear();
         self.prev.clear();
         for (i, row) in items.into_iter().enumerate() {
-            if report.evidence.get(i).is_some_and(|e| e.settled()) { continue; }
+            if report.evidence.get(i).is_some_and(|e| e.ends_game()) { continue; }
             if i < fresh_count { self.fresh.insert(row.1); } else { self.prev.push(row); }
         }
     }
@@ -1715,7 +1743,7 @@ fn end_game(st: &mut State) -> Value {
     st.source = g.source.clone();
     if st.baseline.is_empty() { st.preset = None; st.partial.clear(); st.source = None; }
     else if st.source.is_none() { st.source = Some("manual".into()); }
-    if !report.settled() || report.errors.iter().any(|e| !service_restart_error(e)) {
+    if !report.evidence.iter().all(|e| e.ends_game()) || report.errors.iter().any(|e| !service_restart_error(e)) {
         // Do not lose the pre-game values when restoring only that layer fails.
         g.retain_pending(items, fresh_idx.len(), &report);
         st.game = Some(g);
@@ -1733,7 +1761,7 @@ fn locked_mode<F: FnOnce(&mut State) -> Value>(full_recovery: bool, f: F) -> Val
     let pruned = st.prune();
     if !full_recovery && st.sessions.is_empty() && (st.game.is_some() || (pruned > 0 && st.source.as_deref() == Some("game"))) {
         stale = end_game(&mut st);
-        if !restore_confirmed(&stale) {
+        if !game_ended(&stale) {
             let saved = st.save().err();
             return json!({"ok": false, "error": "stale game restoration incomplete; retry restore before applying new settings", "stale_game_released": stale, "state_error": saved, "state": summary(&st)});
         }
@@ -1878,7 +1906,9 @@ fn obsolete_restore_ok(restored: &Value) -> bool {
 
 fn restore_obsolete(st: &mut State, values: &Map<String, Value>) -> Value {
     let mut stale = Vec::new();
-    for (key, _, _) in &st.baseline {
+    // A file's record names only the first setting that wrote it; the later ones are in `writes`.
+    let writers = st.writes.values().flatten().map(|(k, _)| k);
+    for key in st.baseline.iter().map(|(k, _, _)| k).chain(writers) {
         if !values.contains_key(key) && !stale.contains(key) { stale.push(key.clone()); }
     }
     if stale.is_empty() { Value::Null } else { restore_entries(st, Some(&stale)) }
@@ -2407,6 +2437,11 @@ fn restore_confirmed(r: &Value) -> bool {
     r["errors"].is_array() && !value_errors(r) && r["deferred"].as_u64().unwrap_or(0) == 0
 }
 
+/// The same for `end_game`, which does not wait for a sleeping device (RestoreEvidence::ends_game).
+fn game_ended(r: &Value) -> bool {
+    r["errors"].is_array() && !value_errors(r) && r["deferred"].as_u64().unwrap_or(0) == r["asleep"].as_u64().unwrap_or(0)
+}
+
 fn apply_readback_confirmed(r: &Value) -> bool {
     let expected = r["readback_expected"].as_u64().unwrap_or(0);
     r["ok"].as_bool() == Some(true) && r.get("skipped").is_none()
@@ -2438,7 +2473,7 @@ fn op_release(req: &Value) -> Value {
             return json!({"ok": true, "restored": false, "message": format!("{} game(s) still running", st.refcount())});
         }
         let r = end_game(st);
-        let ok = restore_confirmed(&r);
+        let ok = game_ended(&r);
         json!({"ok": ok, "restored": true, "results": [r], "error": (!ok).then_some("some values could not be restored")})
     })
 }
@@ -3583,6 +3618,11 @@ mod tests {
         });
         assert_eq!(st.baseline.iter().map(|(_, p, _)| p.to_str().unwrap()).collect::<Vec<_>>(),
                    ["changed", "asleep", "older", "nonzero"]);
+        // In a game too, and its layer forgets the file with it.
+        let mut st = State { baseline: vec![("pci.latency_timer".into(), "fixed".into(), "00".into()), ("pci.latency_timer".into(), "changed".into(), "00".into())],
+            game: Some(GameLayer { fresh: ["fixed", "changed"].map(PathBuf::from).into(), ..Default::default() }), ..Default::default() };
+        forget_unchanged_latency(&mut st, &written, |p| Some(if p == Path::new("changed") { "20" } else { "00" }.into()));
+        assert_eq!((st.baseline.len(), st.game.unwrap().fresh), (1, [PathBuf::from("changed")].into()));
     }
 
     #[test]
