@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [2027.1.1] - 2027-01-02
+
+Published as a beta.
+
 ### Changed: one interface, two drawings
 - **The Classic interface is gone.** Everybody has the interface with the navigation bar. Whoever had chosen Classic gets it with the rich drawing at the next start; themes, scenes, presets and the other settings stay.
 - **Home → Preferences → Drawing** chooses between *Rich* (the default: light, gradients, glass and animation) and *Plain* (the same pages in flat colours, with the earlier palettes). The choice is kept; Centurion offers to restart for it. `CENTURION_GRAPHICS=rich|plain` still overrides it for one run; `CENTURION_UI` has no meaning any more.
