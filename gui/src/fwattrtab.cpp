@@ -126,7 +126,7 @@ static QString gpuHelperPath() { return privileged::helperPath(QStringLiteral("l
 // Dynamic Boost ceiling/floor 0..25 W (as Legion Space shows them), cTGP 5..150 or this GPU model's own ceiling.
 // Lower bound 1, never 0: writing 0 makes the firmware treat the feature as off
 // and the kernel drops the attribute from sysfs (only a Windows power-profile
-// reset brought it back). The helpers refuse 0 as well.
+// reset brought it back). The helpers refuse 0 as well, except Dynamic Boost where the BIOS lists its values (wmiAllowed has 0 then).
 struct WmiKnob { const char *attr, *key; int lo, hi; };
 static const WmiKnob WMI_KNOBS[] = {
     {"gpu_nv_ctgp", "ctgp", 5, 150},
@@ -728,21 +728,6 @@ static QWidget *stacked(std::initializer_list<QWidget *> parts, bool across = fa
     return host;
 }
 
-// The same column widths in every row of a page, from the widest text each column has to hold.
-static void alignRows(const QList<limitui::LimitRow *> &lines) {
-    int name = 0, value = 0, keys = 0, delta = 0;
-    for (limitui::LimitRow *line : lines) {
-        for (QWidget *w : line->findChildren<QWidget *>()) w->ensurePolished();
-        const auto &p = line->parts();
-        p.name->layout()->invalidate();
-        name = std::max(name, p.name->sizeHint().width());
-        if (p.value) value = std::max(value, p.value->sizeHint().width());
-        keys = std::max(keys, p.keys->sizeHint().width());
-        if (p.delta) delta = std::max(delta, p.delta->fontMetrics().horizontalAdvance(QStringLiteral("+000 °C")));
-    }
-    for (limitui::LimitRow *line : lines) line->setColumns(std::min(name, 260), delta, value, keys);
-}
-
 // Experimental: what each row says about its value, and the scales over the panels. From the editors only.
 void FwattrTab::refreshDrafts() {
     for (const Row &row : std::as_const(rows_)) {
@@ -1057,7 +1042,7 @@ void FwattrTab::rebuild() {
         if (!board) pl->addStretch();
         scroll->setWidget(page);
         tabs_->addTab(scroll, it.key());
-        if (board) alignRows(board->lines(false) + board->lines(true));
+        if (board) board->align();
     }
     for (int i = 0; i < tabs_->count(); ++i)
         if (tabs_->tabText(i) == selectedTab) { tabs_->setCurrentIndex(i); break; }
@@ -1198,7 +1183,7 @@ bool FwattrTab::confirmChanges(const QList<int> &indices) {
             QMessageBox::warning(this, tr("Firmware changes"), tr("A parameter changed or cannot be read. Rescan and review the draft before applying."));
             return false;
         }
-        if (*current <= 0) {
+        if (*current < (a.viaWmi() ? a.lowest() : 1)) {
             if (indices.size() != 1 || a.viaWmi()) {
                 QMessageBox::warning(this, tr("Firmware changes"), tr("This parameter has no recoverable original value. Apply a single sysfs parameter separately; automatic or WMI batch writes are refused."));
                 return false;
@@ -1487,12 +1472,16 @@ void FwattrTab::readWmi(const QJsonObject &requested) {
             const QJsonObject o = vals.value(row.info.wmiKey).toObject();
             const auto value = o.value("value");
             const QString issue = o.value("baseline_issue").toString();
+            row.info.wmiAllowed.clear();
+            const auto allowed = o.value("allowed").toArray();
+            for (const auto &a : allowed) row.info.wmiAllowed << a.toInt();
+            const int lowest = row.info.lowest();
             QString note;
-            if (wmiReady_ && (issue == QLatin1String("zero") || (value.isDouble() && value.toInt() == 0)))
+            if (wmiReady_ && (issue == QLatin1String("zero") || (value.isDouble() && value.toInt() == 0 && lowest > 0)))
                 note = tr("Firmware returned 0. Rescan to check again.");
             else if (wmiReady_ && (issue == QLatin1String("unreadable") || issue == QLatin1String("invalid")))
                 note = tr("Original limit unavailable. Rescan to check again.");
-            const bool have = wmiReady_ && value.isDouble() && value.toInt() > 0;
+            const bool have = wmiReady_ && value.isDouble() && value.toInt() >= lowest;
             if (!have && note.isEmpty()) note = tr("Unavailable");
             const QString why = wmiReady_ ? o.value("error").toString() : r.reached ? tr("acpi_call not loaded") : r.error;
             const bool wasKnown = row.wmiKnown;
@@ -1503,21 +1492,18 @@ void FwattrTab::readWmi(const QJsonObject &requested) {
             if (have) {
                 const auto key = row.info.device + '/' + row.info.name;
                 const int draft = entryWmiDrafts_.contains(key) ? entryWmiDrafts_.take(key)
-                    : wasKnown && touched(row) ? row.spin->value() : 0;
+                    : wasKnown && touched(row) ? row.spin->value() : -1;
                 const int v = value.toInt();
                 row.info.current = v;
                 row.info.capturedAt = QDateTime::currentDateTime().toString(Qt::ISODate);
                 // Range from the helper: the firmware's own list, or for cTGP the vBIOS
                 // max power limit minus Dynamic Boost, cached while the dGPU sleeps.
                 if (o.contains("min") && o.contains("max")) {
-                    const int lo = std::max(1, o.value("min").toInt()), hi = std::max(lo, o.value("max").toInt());
+                    const int lo = std::max(lowest, o.value("min").toInt()), hi = std::max(lo, o.value("max").toInt());
                     row.info.wmiMin = lo; row.info.wmiMax = hi;
                     row.spin->setRange(lo, hi);
                     if (row.slider) row.slider->setRange(lo, hi);
                 }
-                row.info.wmiAllowed.clear();
-                const auto allowed = o.value("allowed").toArray();
-                for (const auto &a : allowed) row.info.wmiAllowed << a.toInt();
                 int step = 0;  // the largest one that reaches every listed value
                 for (const int a : std::as_const(row.info.wmiAllowed)) step = std::gcd(step, a - row.info.wmiAllowed.first());
                 row.spin->setSingleStep(std::max({1, step, o.value("step").toInt()}));
@@ -1573,6 +1559,6 @@ void FwattrTab::showTau() {
 QMap<QString, int> FwattrTab::wmiValues() const {
     QMap<QString, int> out;
     if (!wmiReady_ || wmiStale_ || wmiReading_) return out;
-    for (const Row &r : rows_) if (r.info.viaWmi() && r.wmiKnown && r.wmiWritable && r.info.current > 0) out.insert(r.info.name, r.info.current);
+    for (const Row &r : rows_) if (r.info.viaWmi() && r.wmiKnown && r.wmiWritable && r.info.current >= r.info.lowest()) out.insert(r.info.name, r.info.current);
     return out;
 }

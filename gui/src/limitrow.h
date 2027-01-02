@@ -17,6 +17,7 @@
 #include <QResizeEvent>
 #include <QSlider>
 #include <QStyleOptionSlider>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -247,7 +248,7 @@ public:
         setObjectName(QStringLiteral("limitRail"));
         setProperty("domain", gpu ? "gpu" : "cpu");
         setMinimumWidth(110);
-        setMinimumHeight(18);
+        setMinimumHeight(26);
     }
     std::optional<int> factory() const { return factory_ && *factory_ >= minimum() && *factory_ <= maximum() ? factory_ : std::nullopt; }
     /// The knob's centre when the slider stands at `v`.
@@ -262,14 +263,14 @@ protected:
     void paintEvent(QPaintEvent *event) override {
         QSlider::paintEvent(event);
         const auto at = factory();
-        if (!at || std::abs(xOf(*at) - xOf(value())) < 9) return;  // under the knob
+        if (!at || std::abs(xOf(*at) - xOf(value())) < 13) return;  // under the knob
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         p.setPen(Qt::NoPen);
         QColor mark{QLatin1String(theme::FG_DIM)};
         mark.setAlpha(isEnabled() ? 210 : 110);
         p.setBrush(mark);
-        p.drawRoundedRect(QRectF(xOf(*at) - 1, height() / 2.0 - 7, 2, 14), 1, 1);
+        p.drawRoundedRect(QRectF(xOf(*at) - 1, height() / 2.0 - 10, 2, 20), 1, 1);
     }
 
 private:
@@ -338,7 +339,8 @@ private:
     const QString glyph_;
 };
 
-/// One limit: picture, name, rail, value and keys on one line; in a narrow panel the rail takes a line of its own.
+/// One limit: picture, name, value and keys on one line, the rail under them over the full width. A narrow panel leaves out
+/// the difference to the factory value.
 class LimitRow final : public QFrame {
 public:
     struct Parts {
@@ -351,10 +353,12 @@ public:
         grid_->setContentsMargins(theme::GAP_M, theme::GAP_XS, theme::GAP_M, theme::GAP_XS);
         grid_->setHorizontalSpacing(theme::GAP_M);
         grid_->setVerticalSpacing(theme::GAP_XS);
-        grid_->setSizeConstraint(QLayout::SetNoConstraint);  // the wide line's minimum must not hold the page open
+        grid_->setSizeConstraint(QLayout::SetNoConstraint);
         if (parts_.delta) parts_.delta->setAlignment((mirrored_ ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter);
         setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
         setMaximumHeight(150);  // a few rows share the wing without pulling their parts away from each other
+        grid_->setColumnStretch(mirrored_ ? 3 : 2, 1);
+        for (int r : {0, 3}) grid_->setRowStretch(r, 1);  // empty: they take the height that is left
         arrange();
     }
     /// One width for the same column of every row, so rails and values line up down the page.
@@ -363,8 +367,8 @@ public:
         if (parts_.delta) parts_.delta->setFixedWidth(delta);
         if (parts_.value) parts_.value->setFixedWidth(value);
         if (parts_.keys) parts_.keys->setFixedWidth(keys);
-        lineWidth_ = 36 + name + 120 + delta + value + keys + 5 * theme::GAP_M + 2 * theme::GAP_M;
         shortWidth_ = 36 + name + value + keys + 3 * theme::GAP_M + 2 * theme::GAP_M;
+        lineWidth_ = shortWidth_ + (MAX_ICON - 36) + delta + 2 * theme::GAP_M;
         fit();
     }
     void setDirty(bool on) {
@@ -383,7 +387,7 @@ protected:
     void resizeEvent(QResizeEvent *event) override {
         QFrame::resizeEvent(event);
         fit();
-        const int side = narrow_ ? 36 : std::clamp((height() - 48) / 4 * 4, 36, 48);  // the picture grows with a taller row
+        const int side = narrow_ ? 36 : std::clamp((height() - 64) / 4 * 4, 36, MAX_ICON);  // the picture grows with a taller row, the rail keeps its room
         parts_.icon->setFixedSize(side, side);
     }
 
@@ -398,17 +402,16 @@ private:
     }
     void arrange() {
         while (grid_->count()) delete grid_->takeAt(0);
-        for (int c = 0; c < 6; ++c) grid_->setColumnStretch(c, 0);
-        const auto put = [this](QWidget *w, int r, int c, int span = 1) { if (w) grid_->addWidget(w, r, mirrored_ && span == 1 ? 5 - c : c, 1, span, span > 1 || w == parts_.rail ? Qt::Alignment() : Qt::AlignVCenter); };
-        put(parts_.icon, 0, 0);
-        put(parts_.name, 0, 1);
-        put(parts_.value, 0, 4);
-        put(parts_.keys, 0, 5);
-        grid_->setColumnStretch(mirrored_ ? 3 : 2, 1);
+        const auto put = [this](QWidget *w, int c) { if (w) grid_->addWidget(w, 1, mirrored_ ? 5 - c : c, Qt::AlignVCenter); };
+        put(parts_.icon, 0);
+        put(parts_.name, 1);
         if (parts_.delta) parts_.delta->setVisible(!narrow_);
-        if (narrow_) put(parts_.rail, 1, 0, 6);
-        else { put(parts_.rail, 0, 2); put(parts_.delta, 0, 3); }
+        if (!narrow_) put(parts_.delta, 3);
+        put(parts_.value, 4);
+        put(parts_.keys, 5);
+        grid_->addWidget(parts_.rail, 2, 0, 1, 6);
     }
+    static constexpr int MAX_ICON = 48;
     const Parts parts_;
     QGridLayout *grid_;
     const bool mirrored_;
@@ -588,13 +591,29 @@ public:
         return row;
     }
     int rows(bool right) const { return count_[right]; }
-    const QList<LimitRow *> &lines(bool right) const { return lines_[right]; }
+    /// The same column widths in every row, from the widest text each column has to hold.
+    void align() {
+        const QList<LimitRow *> lines = lines_[0] + lines_[1];
+        int name = 0, value = 0, keys = 0, delta = 0;
+        for (LimitRow *line : lines) {
+            for (QWidget *w : line->findChildren<QWidget *>()) w->ensurePolished();
+            const auto &p = line->parts();
+            p.name->layout()->invalidate();
+            name = std::max(name, p.name->sizeHint().width());
+            if (p.value) value = std::max(value, p.value->sizeHint().width());
+            keys = std::max(keys, p.keys->sizeHint().width());
+            if (p.delta) delta = std::max(delta, p.delta->fontMetrics().horizontalAdvance(QStringLiteral("+000 °C")));
+        }
+        for (LimitRow *line : lines) line->setColumns(std::min(name, 260), delta, value, keys);
+    }
     QSize minimumSizeHint() const override { return {std::max(need(false), need(true)), grid_->minimumSize().height()}; }
     QSize sizeHint() const override { return minimumSizeHint(); }
 
 protected:
     bool event(QEvent *e) override {
         if (e->type() == QEvent::Resize || e->type() == QEvent::Show || e->type() == QEvent::LayoutRequest) arrange();
+        // Started in the tray, the page is built before the sheet with its fonts is there; the rows get theirs after this event.
+        if (e->type() == QEvent::StyleChange) QTimer::singleShot(0, this, &LimitBoard::align);
         return QWidget::event(e);
     }
 

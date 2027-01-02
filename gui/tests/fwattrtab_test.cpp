@@ -2,6 +2,7 @@
 // (centurion-hometab-test --firmware NAME). Nothing here reaches real hardware. Built with -fno-access-control.
 // The test binary is its own pkexec: started with a helper path it plays the helper.
 #include "../src/fwattrtab.h"
+#include "../src/limitrow.h"
 #include "../src/mainwindow.h"
 #include "../src/platformprofile.h"
 #include "../src/privileged.h"
@@ -68,6 +69,11 @@ int firmwareHelper(char **argv) {
             if (ec.contains(key) && !has("deaf")) { o["value"] = ec.value(key); o["writable"] = !has("fixed"); }
             else { o["error"] = "no answer"; o["writable"] = false; }
             if (has("list") && key == QByteArray("ctgp")) { o["min"] = 80; o["max"] = 150; o["allowed"] = QJsonArray{80, 85, 120, 130, 135, 150}; }
+            if (has("zero") && key == QByteArray("boost_up")) {
+                QJsonArray all;
+                for (int w = 0; w <= 25; ++w) all << w;
+                o["min"] = 0; o["allowed"] = all;
+            }
             values[key] = o;
         }
         if (ec.contains("pl1_tau")) {
@@ -311,6 +317,24 @@ static void limits(FwattrTab &f) {
     idle(f);
     CHECK(row(f, "gpu_nv_ctgp").info.wmiAllowed.isEmpty() && row(f, "gpu_nv_ctgp").spin->singleStep() == 1);
 
+    // Dynamic Boost of 0 W where the helper lists it: set, shown, kept for a scene and left again.
+    const int boost = json("ec.json").value("boost_up").toInt();
+    put(root + "/zero", "1");
+    f.rebuild();
+    idle(f);
+    CHECK(row(f, "gpu_nv_ppab").spin->minimum() == 0 && row(f, "gpu_nv_ppab").spin->value() == boost);
+    for (const int watts : {0, boost}) {
+        row(f, "gpu_nv_ppab").spin->setValue(watts);
+        row(f, "gpu_nv_ppab").apply->click();
+        idle(f);
+        CHECK(json("ec.json").value("boost_up") == watts && row(f, "gpu_nv_ppab").wmiWritable && row(f, "gpu_nv_ppab").spin->value() == watts);
+        CHECK(f.wmiValues().value("gpu_nv_ppab", -1) == watts);
+    }
+    QFile::remove(root + "/zero");
+    f.rebuild();
+    idle(f);
+    CHECK(row(f, "gpu_nv_ppab").spin->minimum() == 1);
+
     // The inspector's access column: the app lock and a row that may not be written (FW-10).
     bool sourcesShown = false;  // the power limit sources button is in the dialog, not just created
     const auto access = [&] {
@@ -507,7 +531,7 @@ static void steady(FwattrTab &f) {
         CHECK(moved.isEmpty() && bar->value() == 20);
         rows.seen.clear();
     };
-    for (const int width : {1200, 700}) {  // the rail beside the name, and on a line of its own
+    for (const int width : {1200, 700}) {  // with and without the difference to the factory value
         f.resize(width, 420);
         settle();
         bar->setValue(20);
@@ -571,6 +595,24 @@ static void window() {
     CHECK(requests("status").isEmpty());
 }
 
+/// Built before the sheet is there, as when Centurion starts in the tray; then the window takes every width.
+static void sizes() {
+    qApp->setStyleSheet({});
+    FwattrTab f;
+    theme::applySheet(*qApp);
+    f.resize(900, 900);
+    f.show();
+    idle(f);
+    for (int width = 900; width <= 3840; width += 20) {
+        f.resize(width, 900);
+        QCoreApplication::processEvents();
+        for (const auto &r : std::as_const(f.rows_)) {
+            CHECK(r.spin->width() >= r.spin->sizeHint().width());  // the value with its unit
+            CHECK(!r.slider || r.slider->width() >= r.line->width() - 30);  // the rail has the whole row
+        }
+    }
+}
+
 int firmwareTest(int argc, char **argv) {
     const QByteArray test = argc > 2 ? argv[2] : "";
     QTemporaryDir dir;
@@ -605,6 +647,7 @@ int firmwareTest(int argc, char **argv) {
     unlock::Manager::instance().session_ = 1;
     answerDialogs();
     if (test == "window") window();
+    else if (test == "sizes") sizes();
     else {
         FwattrTab f;
         f.resize(1200, 800);

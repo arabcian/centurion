@@ -200,8 +200,11 @@ fn only_listed_values_reach_the_firmware() {
         let mut writes = sent();
         writes.sort_unstable();
         assert_eq!(writes, [(TAU, 160), (BOOST, 25), (CTGP, 115)]);
-        refused(&[json!({"ctgp": 0}), json!({"ctgp": -80}), json!({"ctgp": 80.5}), json!({"ctgp": "80"}), json!({"ctgp": null}), json!({"ctgp": 83}),
-            json!({"ctgp": 120}), json!({"ctgp": (1i64 << 32) + 80}), json!({"ctgp": u64::MAX}), json!({"boost_up": 0}), json!({"boost_up": 30}),
+        // Every watt in between, and no Dynamic Boost at all.
+        assert!(apply(json!({"ctgp": 83, "boost_up": 0})) && apply(json!({"boost_up": 12})));
+        assert_eq!(sent().len(), 3);
+        refused(&[json!({"ctgp": 0}), json!({"ctgp": -80}), json!({"ctgp": 80.5}), json!({"ctgp": "80"}), json!({"ctgp": null}), json!({"ctgp": 4}),
+            json!({"ctgp": 120}), json!({"ctgp": (1i64 << 32) + 80}), json!({"ctgp": u64::MAX}), json!({"boost_up": -1}), json!({"boost_up": 26}), json!({"boost_up": 30}),
             json!({"boost_down": 5}), json!({"pl1_tau": 0}), json!({"pl1_tau": 43}), json!({"pl1_tau": 161}), json!({"pl1_tau": 56, "ctgp": 120}), json!({"other": 1})]);
         std::fs::write(PROFILE, "balanced").unwrap();
         refused(&[json!({"ctgp": 80}), json!({"pl1_tau": 56})]);
@@ -213,8 +216,8 @@ fn only_listed_values_reach_the_firmware() {
         ("ranged", &[], || {
             kernel_attribute("ppt_pl1_tau", 56, 20, 160);
             kernel_attribute("gpu_nv_ctgp", 80, 55, 115);
-            refused(&[json!({"pl1_tau": 43}), json!({"ctgp": 83})]);
-            assert!(wmi::check_power_attribute("ppt_pl1_tau", 43).is_err() && wmi::check_power_attribute("gpu_nv_ctgp", 83).is_err());
+            refused(&[json!({"pl1_tau": 43}), json!({"ctgp": 54})]);
+            assert!(wmi::check_power_attribute("ppt_pl1_tau", 43).is_err() && wmi::check_power_attribute("gpu_nv_ctgp", 116).is_err());
             assert!(wmi::check_power_attribute("ppt_pl1_tau", 64).is_ok() && wmi::check_power_attribute("gpu_nv_ctgp", 100).is_ok());
         }),
         // Linux 6.18 without the legacy WMI names: every device has a number.
@@ -374,7 +377,7 @@ fn other_firmware_keeps_its_own_rules() {
     ]);
 }
 
-/// cTGP and Dynamic Boost on a laptop whose tables nobody read: the firmware's list is the whole rule.
+/// cTGP and Dynamic Boost on a laptop whose tables nobody read: the firmware's list gives the maximum.
 #[test]
 fn gpu_limits_follow_the_firmware_list_on_every_model() {
     const OTHER: [(&str, &str); 3] = [("LAB_TYPE", "83F2"), ("LAB_NAME", "Legion Pro 5 16IRX9"), ("LAB_BIOS", "N0CN30WW")];
@@ -386,20 +389,21 @@ fn gpu_limits_follow_the_firmware_list_on_every_model() {
     isolated("gpu_limits_follow_the_firmware_list_on_every_model", &[
         ("other laptop", &OTHER, || {
             let status = &wmi::status(false)["values"];
-            assert_eq!([&status["ctgp"]["min"], &status["ctgp"]["max"], &status["ctgp"]["allowed"], &status["ctgp"]["writable"]],
-                [&json!(55), &json!(115), &json!([55, 80, 100, 115]), &json!(true)], "{status}");
-            assert_eq!(status["boost_up"]["allowed"], json!([10, 15, 20, 25]));
-            refused(&[json!({"ctgp": 83}), json!({"ctgp": 120}), json!({"boost_up": 12}), json!({"pl1_tau": 43}), json!({"ctgp": 80, "boost_up": 12})]);
-            assert!(wmi::check_power_attribute("gpu_nv_ctgp", 83).is_err() && wmi::check_power_attribute("gpu_nv_ctgp", 80).is_ok());
-            assert!(apply(json!({"ctgp": 115})));
-            assert_eq!(sent(), [(CTGP, 115)]);
+            assert_eq!([&status["ctgp"]["min"], &status["ctgp"]["max"], &status["ctgp"]["writable"]], [&json!(5), &json!(115), &json!(true)], "{status}");
+            assert_eq!(status["boost_up"]["allowed"], json!((0..=25).collect::<Vec<_>>()));
+            refused(&[json!({"ctgp": 4}), json!({"ctgp": 120}), json!({"boost_up": 26}), json!({"pl1_tau": 43}), json!({"ctgp": 80, "boost_up": 26})]);
+            assert!(wmi::check_power_attribute("gpu_nv_ctgp", 116).is_err() && wmi::check_power_attribute("gpu_nv_ctgp", 83).is_ok());
+            assert!(apply(json!({"ctgp": 83, "boost_up": 0})) && apply(json!({"boost_up": 12})));
+            let mut writes = sent();
+            writes.sort_unstable();
+            assert_eq!(writes, [(BOOST, 0), (BOOST, 12), (CTGP, 83)]);
         }),
         // 115 W with 15 W of Dynamic Boost: cTGP goes to 100 W, not to 115 - 25.
         ("smaller Dynamic Boost", &[OTHER[0], OTHER[1], OTHER[2], ("LAB_GPU_MAX", "115")], || {
             ec(|e| { e.small_gpu = true; e.boost = 15; e.ctgp = 75; });
             let status = &wmi::status(false)["values"];
             assert_eq!([&status["ctgp"]["max"], &status["boost_up"]["max"]], [&json!(100), &json!(15)], "{status}");
-            refused(&[json!({"boost_up": 20})]);
+            refused(&[json!({"boost_up": 16}), json!({"boost_up": 20}), json!({"ctgp": 101})]);
             assert!(apply(json!({"ctgp": 100})));
             assert_eq!(sent(), [(CTGP, 100)]);
         }),
@@ -414,14 +418,42 @@ fn gpu_limits_follow_the_firmware_list_on_every_model() {
             refused(&[json!({"ctgp": 80}), json!({"boost_up": 15})]);
         }),
         ("unread 16IRX8", &[("LAB_BIOS", "KWCN53WW")], || { refused(&[json!({"ctgp": 80})]); assert_eq!(EC.lock().unwrap().list_reads, 0); }),
-        ("16AFR10H", &PRO7, || { refused(&[json!({"ctgp": 83})]); assert!(apply(json!({"ctgp": 100}))); }),
+        // Its method takes every watt: the list only gives the maximum.
+        ("16AFR10H", &PRO7, || {
+            let status = &wmi::status(false)["values"];
+            assert_eq!([&status["ctgp"]["min"], &status["ctgp"]["max"], &status["boost_up"]["min"], &status["boost_up"]["max"]],
+                [&json!(5), &json!(115), &json!(0), &json!(25)], "{status}");
+            refused(&[json!({"ctgp": 4}), json!({"ctgp": 0}), json!({"ctgp": 116}), json!({"boost_up": -1}), json!({"boost_up": 26}), json!({"ctgp": 99, "boost_up": 26})]);
+            assert!(wmi::check_power_attribute("gpu_nv_ctgp", 99).is_ok() && wmi::check_power_attribute("gpu_nv_ppab", 1).is_ok());
+            assert!(apply(json!({"ctgp": 99, "boost_up": 1})));
+            let mut writes = sent();
+            writes.sort_unstable();
+            assert_eq!(writes, [(BOOST, 1), (CTGP, 99)]);
+        }),
+        // 0 W of Dynamic Boost, without a kernel attribute: it can be left again, and a failed write goes back to it.
+        ("16AFR10H at 0 W", &PRO7, || {
+            assert!(apply(json!({"boost_up": 0})));
+            let status = &wmi::status(false)["values"]["boost_up"];
+            assert_eq!([&status["value"], &status["writable"]], [&json!(0), &json!(true)], "{status}");
+            assert!(status.get("baseline_issue").is_none() && wmi::check_power_attribute("gpu_nv_ppab", 0).is_ok());
+            assert!(apply(json!({"boost_up": 20})) && apply(json!({"boost_up": 0})));
+            assert_eq!(sent(), [(BOOST, 0), (BOOST, 20), (BOOST, 0)]);
+            ec(|e| e.lost = CTGP);
+            assert!(!apply(json!({"boost_up": 10, "ctgp": 99})));
+            ec(|e| assert_eq!(e.boost, 0));
+        }),
+        ("16AFR10H with a smaller Dynamic Boost", &[PRO7[0], PRO7[1], PRO7[2], ("LAB_GPU_MAX", "115")], || {
+            ec(|e| { e.small_gpu = true; e.boost = 15; e.ctgp = 75; });
+            refused(&[json!({"boost_up": 16}), json!({"ctgp": 101})]);
+            assert!(apply(json!({"boost_up": 14, "ctgp": 99})));
+        }),
         // No list: the fixed limits, as before.
         ("16AFR10H without the list", &[PRO7[0], PRO7[1], PRO7[2], ("LAB_NO_LIST", "1")], || {
             kernel_attribute("gpu_nv_ctgp", 80, 0, 0);
             kernel_attribute("gpu_nv_ppab", 25, 0, 0);
             let status = &wmi::status(false)["values"];
             assert_eq!([&status["ctgp"]["min"], &status["ctgp"]["max"], &status["boost_up"]["max"]], [&json!(5), &json!(115), &json!(25)], "{status}");
-            refused(&[json!({"ctgp": 116}), json!({"boost_up": 26})]);
+            refused(&[json!({"ctgp": 116}), json!({"boost_up": 26}), json!({"boost_up": 0})]);
             assert!(apply(json!({"ctgp": 83, "boost_up": 12})));
         }),
     ]);

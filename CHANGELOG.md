@@ -20,9 +20,12 @@ Published as a beta.
 
 ### Changed
 - **cTGP and Dynamic Boost take their limits from the BIOS on every model.** The firmware's own list of values for the fitted GPU was only read on the
-  Legion Pro 5 16IRX8. Now it is asked for everywhere, and only listed values are written. A BIOS without the list keeps the fixed limits. Models whose
-  ACPI tables nobody has read can set these limits too when their BIOS lists them and does not mark them as not writable. A scene with a value that is
-  not listed is refused; the message names the accepted ones. Not tried on a laptop yet.
+  Legion Pro 5 16IRX8. Now it is asked for everywhere, and its highest value is the maximum. A BIOS without the list keeps the fixed limits. Models whose
+  ACPI tables nobody has read can set these limits too when their BIOS lists them and does not mark them as not writable.
+- **cTGP and Dynamic Boost go in steps of 1 W on every model,** cTGP from 5 W, Dynamic Boost from 0 W. The values in the BIOS list are only Lenovo's own steps
+  (such as 15, 20 and 25 W); a Legion Pro 7 16AFR10H was seen holding 99 W and 1 W. Every write is read back, and undone if the firmware did not keep it.
+  At 0 W the firmware takes Dynamic Boost as off and the kernel may stop listing it; Centurion keeps the row and can set it again through Lenovo WMI. 0 W
+  has not been tried on a laptop yet, and neither have the steps on other models. The Dynamic Boost floor of the Legion Pro 5 16IRX8 stays read-only.
 - **PL1 tau and the CPU and GPU temperature limits are open on every model** whose BIOS lists them as writable, where the kernel gives no range for them.
   Before, only the Legion Pro 5 16IRX8 had them. Range, steps and default are the BIOS's own; the values are written in Custom only and read back. On AMD
   the firmware may store PL1 tau without using it. Not tried on a laptop yet.
@@ -44,6 +47,10 @@ Published as a beta.
 - **Rescan on the Firmware page no longer makes it jump.** It still deleted all rows and showed "Not read yet" in the ones read through acpi_call. Now they
   keep their last value until the new one is in; values not applied yet are dropped, as before. "Not read yet", "Unavailable" and the other notes take the
   room of the slider, so a row has the same height with and without one. A note that does not fit is cut; its tooltip has all of it.
+- **Larger sliders on the Firmware page.** Each slider has a line of its own over the full width of its box, under the name, the value and the keys, and its
+  rail and knob are thicker. In a wide window it used to share one line with all of them and got about a fifth of the box.
+- **The values on the Firmware page are no longer cut** ("15" and half a "W") after Centurion started in the tray. The widths were measured before the
+  fonts of the theme were there; now they are measured again when the theme arrives.
 - **The open Firmware page follows a scene or a changed power profile.** It read its values only when it was opened. Values not applied yet stay.
 - **Calibration sessions no longer look weaker than they count.** The session tables showed only how many runs were weak when the session ended, also after
   later versions had given those runs their weight back. *Weak now* beside it counts by the rules of today, over the runs that are still in the file.
